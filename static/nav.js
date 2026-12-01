@@ -1,6 +1,7 @@
 (function () {
   var ALL = {
     home:  { href: "/owner",     label: "Home",      icon: "⌂" },
+    fin:   { href: "/finances",  label: "Finances",  icon: "$" },
     sched: { href: "/schedule",  label: "Schedule",  icon: "▦" },
     inv:   { href: "/inventory", label: "Inventory", icon: "▤" },
     con:   { href: "/admin",     label: "Console",   icon: "⚙" }
@@ -43,7 +44,7 @@
   fetch("/api/whoami", { credentials: "same-origin" })
     .then(function (r) { return r.ok ? r.json() : {}; })
     .then(function (w) {
-      build((w && w.owner) ? [ALL.home, ALL.sched, ALL.inv, ALL.con] : [ALL.inv, ALL.con]);
+      build((w && w.owner) ? [ALL.home, ALL.fin, ALL.sched, ALL.inv, ALL.con] : [ALL.inv, ALL.con]);
     })
     .catch(function () { build([ALL.inv, ALL.con]); });
 })();

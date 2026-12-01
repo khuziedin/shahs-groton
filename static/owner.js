@@ -39,7 +39,7 @@
   function salesCard(s){
     if(!s || !s.enabled) return '';
     var any = (s.channels||[]).some(function(c){return c.net!=null;});
-    var h='<div class="card"><h2><span class="live"></span>Today’s sales'+(any?' · '+money0(s.total_net):'')+'</h2>';
+    var h='<div class="card" onclick="location.href=\'/sales\'" style="cursor:pointer"><h2><span class="live"></span>Today’s sales'+(any?' · '+money0(s.total_net):'')+'<span style="float:right;color:#b06d10;font-weight:700">All ›</span></h2>';
     if(!any){
       h+='<div class="empty">Live feed isn’t connected yet. Keep your POS + DoorDash + Uber Eats + Grubhub dashboards open on the laptop and run the one-time feeder setup.</div></div>';
       return h;
@@ -120,6 +120,7 @@
     }
 
     html+='<div class="card"><h2>Open</h2><div class="links">'+
+      '<a href="/finances">Finances</a>'+
       '<a href="/schedule">Schedule</a>'+
       '<a href="/kiosk">Clock in / out</a>'+
       '<a href="/admin">Manager console</a>'+

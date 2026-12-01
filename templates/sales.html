@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sales — Shah's Halal</title>
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="theme-color" content="#14110e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sales">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:#14110e;color:#f4efe7;
+    font-family:"IBM Plex Sans",-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%}
+  .disp{font-family:"Bricolage Grotesque",system-ui,sans-serif;letter-spacing:-.01em}
+  .top{position:sticky;top:0;z-index:5;background:#14110e;border-bottom:1px solid #2a241d;padding:14px 16px 12px}
+  .top .ttl{font-size:22px;font-weight:800;line-height:1;font-family:"Bricolage Grotesque",system-ui,sans-serif;letter-spacing:-.01em}
+  .top .sub{font-size:12.5px;color:#b06d10;font-weight:600;margin-top:3px}
+  .wrap{padding:14px 14px 100px;max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+  .card{background:#1c1811;border:1px solid #2a241d;border-radius:18px;padding:16px}
+  .sum{text-align:center;padding:20px 16px}
+  .sum .lbl{font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:#9a8f80;font-weight:700}
+  .sum .big{font-size:40px;font-weight:800;line-height:1.05;margin:5px 0 2px}
+  .sub2{color:#8a8072;font-size:12px}
+  .strip{display:flex;gap:8px}
+  .stat{flex:1;background:#1c1811;border:1px solid #2a241d;border-radius:14px;padding:13px 10px;text-align:center}
+  .stat .sv{font-size:21px;font-weight:800;font-variant-numeric:tabular-nums;color:#58c27d}
+  .stat .sl{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#9a8f80;font-weight:700;margin-top:3px}
+  .pos{color:#58c27d}
+  .day{background:#1c1811;border:1px solid #2a241d;border-radius:16px;overflow:hidden}
+  .dhead{display:flex;justify-content:space-between;align-items:center;padding:14px 15px;cursor:pointer}
+  .dl{display:flex;align-items:center;gap:8px}
+  .dd{font-size:15.5px;font-weight:700}
+  .badge{font-size:10px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:999px}
+  .badge.live{background:#17351f;color:#6fd392}
+  .badge.fin{background:#20243a;color:#8fa6e6}
+  .badge.est{background:#3a2f17;color:#e0b45e}
+  .dr{display:flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums}
+  .dr b{font-size:17px}
+  .chev{color:#8a8072;transition:transform .2s;font-size:12px}
+  .day.open .chev{transform:rotate(180deg)}
+  .body{display:none;padding:0 15px 12px;border-top:1px solid #241f18}
+  .day.open .body{display:block}
+  .chrow{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #211c15}
+  .chrow:last-child{border-bottom:0}
+  .dot{width:9px;height:9px;border-radius:50%;flex:none}
+  .cl{font-size:14px;color:#d7cdbd;flex:1}
+  .cv{font-size:14.5px;font-weight:650;font-variant-numeric:tabular-nums}
+  .muted{color:#6f675c}
+  .chrow.tot{border-top:1px solid #3a342c;margin-top:2px;padding-top:11px}
+  .chrow.tot .cl{font-weight:800;color:#f4efe7}
+  .chrow.tot .cv{font-weight:800;font-size:16px}
+  .empty,.loading{color:#9a8f80;text-align:center;padding:50px 16px;line-height:1.6}
+  .note{color:#8a8072;font-size:12px;text-align:center;line-height:1.5;padding:4px 10px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="ttl">Sales</div>
+  <div class="sub">Daily totals · tap a day for the channel breakdown</div>
+</header>
+<div class="wrap" id="root"><div class="loading">Loading…</div></div>
+<script src="/static/sales.js"></script>
+<script src="/static/nav.js"></script>
+</body>
+</html>

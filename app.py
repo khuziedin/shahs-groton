@@ -60,6 +60,9 @@ DEFAULT_SETTINGS = {
     "report_cc": "khuziedin@gmail.com",
     "sales_token": "",
     "sales_live": "1",
+    "cogs_pct": "30",
+    "overhead_monthly": "0",
+    "finance_tab": "1",
     "gusto_sync": "0",
     "gusto_url": "https://app.gusto.com/payrolls",
     "auto_clockout_hours": "14",
@@ -95,6 +98,28 @@ SEED_EMPLOYEES = [
     ("Sample Employee A", "1001", 15.00, None, 40, 1),
     ("Sample Employee B", "1002", 15.00, None, 40, 2),
     ("Sample Employee C", "1003", 15.00, None, 40, 3),
+]
+
+SEED_FIXED = [
+    ("rent",         "Rent",                    2218.75, "fixed"),
+    ("nnn",          "NNN / CAM",                781.25, "fixed"),
+    ("insurance",    "Business insurance",       812.03, "fixed"),
+    ("internet",     "Internet & phone",         256.77, "fixed"),
+    ("utilities",    "Utilities",               1100.00, "fixed"),
+    ("vehicle",      "Vehicle lease",            510.66, "fixed"),
+    ("fuel",         "Gas & fuel",               660.00, "fixed"),
+    ("legal",        "Legal & accounting",       402.99, "fixed"),
+    ("software",     "Software & apps",          180.00, "fixed"),
+    ("gusto",        "Payroll service fee",      140.00, "fixed"),
+    ("advertising",  "Advertising budget",       400.00, "fixed"),
+    ("loan",         "Loan interest",            640.12, "fixed"),
+    ("depreciation", "Depreciation (non-cash)", 2435.41, "noncash"),
+]
+
+SEED_RATIOS = [
+    ("food",       "Food & COGS",        25.7, "sales"),
+    ("royalties",  "Franchise royalties", 3.5, "sales"),
+    ("processing", "Card processing",     2.4, "pos_sales"),
 ]
 
 def db():
@@ -211,7 +236,59 @@ def init_db():
         net REAL DEFAULT 0,
         orders INTEGER DEFAULT 0,
         updated INTEGER DEFAULT 0,
+        final INTEGER DEFAULT 0,
         PRIMARY KEY(source, day)
+    );
+    CREATE TABLE IF NOT EXISTS finance_expenses(
+        category TEXT NOT NULL,
+        day TEXT NOT NULL,
+        amount REAL DEFAULT 0,
+        source TEXT DEFAULT 'quickbooks',
+        updated INTEGER DEFAULT 0,
+        PRIMARY KEY(category, day)
+    );
+    CREATE TABLE IF NOT EXISTS finance_pnl(
+        period_key TEXT PRIMARY KEY,
+        label TEXT DEFAULT '',
+        income REAL DEFAULT 0,
+        cogs REAL DEFAULT 0,
+        gross_profit REAL DEFAULT 0,
+        expenses REAL DEFAULT 0,
+        net REAL DEFAULT 0,
+        categories TEXT DEFAULT '[]',
+        period_start TEXT DEFAULT '',
+        period_end TEXT DEFAULT '',
+        updated INTEGER DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS finance_fixed(
+        key TEXT PRIMARY KEY,
+        label TEXT DEFAULT '',
+        monthly REAL DEFAULT 0,
+        kind TEXT DEFAULT 'fixed',
+        sort INTEGER DEFAULT 0,
+        active INTEGER DEFAULT 1,
+        updated INTEGER DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS finance_ratios(
+        key TEXT PRIMARY KEY,
+        label TEXT DEFAULT '',
+        pct REAL DEFAULT 0,
+        basis TEXT DEFAULT 'sales',
+        sort INTEGER DEFAULT 0,
+        updated INTEGER DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS finance_txns(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ext_id TEXT UNIQUE,
+        day TEXT NOT NULL,
+        payee TEXT DEFAULT '',
+        descr TEXT DEFAULT '',
+        amount REAL DEFAULT 0,
+        category TEXT DEFAULT 'Uncategorized',
+        kind TEXT DEFAULT 'expense',
+        account TEXT DEFAULT '',
+        source TEXT DEFAULT 'gmail',
+        updated INTEGER DEFAULT 0
     );
     """)
     def ensure_col(table, col, decl):
@@ -221,6 +298,7 @@ def init_db():
     ensure_col("employees", "email", "TEXT DEFAULT ''")
     ensure_col("employees", "pay_type", "TEXT DEFAULT 'check'")
     ensure_col("punches", "photo_out", "TEXT")
+    ensure_col("sales_live", "final", "INTEGER DEFAULT 0")
     for k, v in DEFAULT_SETTINGS.items():
         con.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
     n = con.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
@@ -240,6 +318,13 @@ def init_db():
                         (code, name, cat, unit, vendor, ims or "", rd or "", price, par, i))
         con.execute("INSERT INTO audit(ts,actor,action,detail) VALUES(?,?,?,?)",
                     (int(time.time()), "system", "seed", f"Seeded {len(INV_CATALOG)} inventory items"))
+    now = int(time.time())
+    for i, (k, lbl, amt, kind) in enumerate(SEED_FIXED):
+        con.execute("""INSERT OR IGNORE INTO finance_fixed(key,label,monthly,kind,sort,active,updated)
+                       VALUES(?,?,?,?,?,1,?)""", (k, lbl, amt, kind, i, now))
+    for i, (k, lbl, pct, basis) in enumerate(SEED_RATIOS):
+        con.execute("""INSERT OR IGNORE INTO finance_ratios(key,label,pct,basis,sort,updated)
+                       VALUES(?,?,?,?,?,?)""", (k, lbl, pct, basis, i, now))
     con.commit()
     con.close()
 
@@ -740,10 +825,15 @@ def api_sales_ingest():
         orders = 0
     if net == 0 and gross:
         net = gross
-    con.execute("""INSERT INTO sales_live(source,day,gross,net,orders,updated) VALUES(?,?,?,?,?,?)
-                   ON CONFLICT(source,day) DO UPDATE SET gross=excluded.gross, net=excluded.net,
-                     orders=excluded.orders, updated=excluded.updated""",
-                (src, day, gross, net, orders, int(time.time())))
+    final = 1 if d.get("final") else 0
+    con.execute("""INSERT INTO sales_live(source,day,gross,net,orders,updated,final) VALUES(?,?,?,?,?,?,?)
+                   ON CONFLICT(source,day) DO UPDATE SET
+                     gross=CASE WHEN excluded.final=1 OR sales_live.final=0 THEN excluded.gross ELSE sales_live.gross END,
+                     net=CASE WHEN excluded.final=1 OR sales_live.final=0 THEN excluded.net ELSE sales_live.net END,
+                     orders=CASE WHEN excluded.final=1 OR sales_live.final=0 THEN excluded.orders ELSE sales_live.orders END,
+                     updated=excluded.updated,
+                     final=CASE WHEN excluded.final=1 THEN 1 ELSE sales_live.final END""",
+                (src, day, gross, net, orders, int(time.time()), final))
     con.commit()
     return jsonify({"ok": True})
 
@@ -773,6 +863,283 @@ def api_sales_token():
     require_owner()
     con = db()
     return jsonify({"token": get_setting(con, "sales_token", ""), "lan_ip": lan_ip(), "port": str(PORT)})
+
+@app.route("/sales")
+def sales_page():
+    if not valid_owner_cookie(db()):
+        return redirect("/owner/login")
+    return render_template("sales.html")
+
+@app.route("/api/sales/history")
+def api_sales_history():
+    require_owner()
+    con = db()
+    try:
+        ndays = max(1, min(120, int(request.args.get("days", "30"))))
+    except Exception:
+        ndays = 30
+    today = _today_key()
+    rows = con.execute("""SELECT day, source, gross, net, orders, updated, final FROM sales_live
+                          WHERE day >= date(?, ?) ORDER BY day DESC""",
+                       (today, "-%d days" % ndays)).fetchall()
+    byday = {}
+    for r in rows:
+        d = byday.setdefault(r["day"], {"day": r["day"], "ch": {}, "net": 0.0, "gross": 0.0,
+                                        "orders": 0, "updated": 0, "final": 1})
+        d["ch"][r["source"]] = {"net": r["net"], "gross": r["gross"], "orders": r["orders"],
+                                "updated": r["updated"], "final": r["final"]}
+        d["net"] += r["net"]; d["gross"] += r["gross"]; d["orders"] += r["orders"]
+        d["updated"] = max(d["updated"], r["updated"] or 0)
+        if not r["final"]:
+            d["final"] = 0
+    out = []
+    for d in sorted(byday.values(), key=lambda x: x["day"], reverse=True):
+        chans = [{"source": s, "label": SALES_SOURCES[s],
+                  "net": round(d["ch"].get(s, {}).get("net", 0), 2),
+                  "gross": round(d["ch"].get(s, {}).get("gross", 0), 2),
+                  "orders": d["ch"].get(s, {}).get("orders", 0),
+                  "final": bool(d["ch"].get(s, {}).get("final", 0)),
+                  "has": s in d["ch"]} for s in SALES_SOURCES]
+        out.append({"day": d["day"], "net": round(d["net"], 2), "gross": round(d["gross"], 2),
+                    "orders": d["orders"], "updated": d["updated"],
+                    "is_today": d["day"] == today, "final": bool(d["final"]), "channels": chans})
+    return jsonify({"today": today, "days": out})
+
+@app.route("/api/finance/summary")
+def api_finance_summary():
+    require_owner()
+    con = db()
+    import calendar
+    period = request.args.get("period", "today")
+    today = datetime.now(TZ()).date()
+    if period == "week":
+        start = today - timedelta(days=today.weekday())
+        days = [start + timedelta(days=i) for i in range((today - start).days + 1)]
+        pstart = start - timedelta(days=7)
+        pdays = [pstart + timedelta(days=i) for i in range(len(days))]
+        total_days = 7; label = "This week"
+    elif period == "month":
+        start = today.replace(day=1)
+        days = [start + timedelta(days=i) for i in range((today - start).days + 1)]
+        pm_last = start - timedelta(days=1); pstart = pm_last.replace(day=1)
+        pdays = [pstart + timedelta(days=i) for i in range(len(days))]
+        total_days = calendar.monthrange(today.year, today.month)[1]; label = today.strftime("%B")
+    else:
+        period = "today"; days = [today]; pdays = [today - timedelta(days=1)]
+        total_days = 1; label = "Today"
+
+    def epoch(d):
+        return int(datetime(d.year, d.month, d.day, tzinfo=TZ()).timestamp())
+
+    dim = calendar.monthrange(today.year, today.month)[1]
+    now = int(time.time())
+
+    ratios = {r["key"]: {"pct": r["pct"], "basis": r["basis"], "label": r["label"]}
+              for r in con.execute("SELECT * FROM finance_ratios").fetchall()}
+    rpct = lambda k, d=0.0: float(ratios.get(k, {}).get("pct", d) or 0)
+    fx = con.execute("SELECT * FROM finance_fixed WHERE active=1 ORDER BY sort").fetchall()
+    fixed_cash_m = sum(r["monthly"] for r in fx if r["kind"] == "fixed")
+    noncash_m = sum(r["monthly"] for r in fx if r["kind"] == "noncash")
+
+    def compute(dl, end_ep):
+        ph = ",".join("?" * len(dl))
+        rows = con.execute("SELECT source,SUM(net) n,SUM(gross) g FROM sales_live WHERE day IN (%s) GROUP BY source" % ph,
+                           [d.isoformat() for d in dl]).fetchall()
+        bc = {r["source"]: {"net": r["n"] or 0, "gross": r["g"] or 0} for r in rows}
+        rev = sum(v["net"] for v in bc.values())
+        pos_rev = bc.get("pos", {}).get("net", 0)
+        fees = sum((bc[s]["gross"] - bc[s]["net"]) for s in ("doordash", "ubereats", "grubhub") if s in bc)
+        lh, labor = _labor_between(con, epoch(dl[0]), end_ep)
+        trow = con.execute("SELECT COUNT(*) n, COALESCE(SUM(amount),0) a FROM finance_txns WHERE kind='cogs' AND day IN (%s)" % ph,
+                           [d.isoformat() for d in dl]).fetchone()
+        cogs_actual = trow["a"] or 0; cogs_n = trow["n"] or 0
+        food_est = rpct("food") / 100.0 * rev
+        food = cogs_actual if cogs_n else food_est
+        proc = rpct("processing") / 100.0 * pos_rev
+        roy = rpct("royalties") / 100.0 * rev
+        nd = len(dl)
+        fixed = fixed_cash_m / dim * nd
+        noncash = noncash_m / dim * nd
+        var = food + labor + fees + proc + roy
+        net = rev - var - fixed
+        book = net - noncash
+        return {"rev": rev, "pos_rev": pos_rev, "bc": bc, "fees": fees, "lh": lh, "labor": labor,
+                "food": food, "food_est": food_est, "cogs_actual": cogs_actual, "cogs_n": cogs_n,
+                "proc": proc, "roy": roy, "fixed": fixed, "noncash": noncash,
+                "var": var, "net": net, "book": book, "nd": nd}
+
+    c = compute(days, now)
+    p = compute(pdays, epoch(pdays[-1]) + 86400)
+    rev = c["rev"]
+
+    costs = [
+        {"key": "food",       "label": "Food & COGS",          "amount": round(c["food"], 2),  "note": (str(c["cogs_n"]) + " receipts · actual") if c["cogs_n"] else ("est. " + str(rpct("food")) + "% of sales"), "actual": bool(c["cogs_n"])},
+        {"key": "labor",      "label": "Labor",                "amount": round(c["labor"], 2), "note": round(c["lh"], 1).__str__() + "h worked"},
+        {"key": "delivery",   "label": "Delivery commissions", "amount": round(c["fees"], 2),  "note": "kept by DoorDash/Uber/Grubhub"},
+        {"key": "processing", "label": "Card processing",      "amount": round(c["proc"], 2),  "note": "est. " + str(rpct("processing")) + "% of POS"},
+        {"key": "royalties",  "label": "Franchise royalties",  "amount": round(c["roy"], 2),   "note": "est. " + str(rpct("royalties")) + "% of sales"},
+        {"key": "fixed",      "label": "Fixed costs",          "amount": round(c["fixed"], 2), "note": "rent, insurance, lease, loan"},
+    ]
+    costs = [x for x in costs if x["amount"]]
+
+    prime = c["food"] + c["labor"]
+    var_rate = (c["var"] / rev) if rev else 0
+    fixed_daily = fixed_cash_m / dim
+    breakeven_daily = round(fixed_daily / (1 - var_rate), 2) if (rev and var_rate < 1) else None
+
+    proj = None
+    if period in ("week", "month") and c["nd"]:
+        f = total_days / float(c["nd"])
+        proj = {"revenue": round(rev * f, 2), "profit": round(c["net"] * f, 2),
+                "breakeven": round(fixed_cash_m if period == "month" else fixed_cash_m / dim * 7, 2)}
+
+    import json as _json
+    recon = None
+    rrow = con.execute("""SELECT * FROM finance_pnl WHERE period_key NOT IN ('month','week','today')
+                          ORDER BY period_start DESC LIMIT 1""").fetchone()
+    if not rrow:
+        rrow = con.execute("SELECT * FROM finance_pnl WHERE period_key='month'").fetchone()
+    if rrow:
+        recon = {"label": rrow["label"], "income": round(rrow["income"], 2), "cogs": round(rrow["cogs"], 2),
+                 "gross_profit": round(rrow["gross_profit"], 2), "expenses": round(rrow["expenses"], 2),
+                 "net": round(rrow["net"], 2),
+                 "margin": round(rrow["net"] / rrow["income"] * 100, 1) if rrow["income"] else 0,
+                 "categories": _json.loads(rrow["categories"] or "[]"), "updated": rrow["updated"],
+                 "period": (rrow["period_start"] + " – " + rrow["period_end"]) if rrow["period_start"] else ""}
+
+    fixed_items = [{"key": r["key"], "label": r["label"], "monthly": round(r["monthly"], 2),
+                    "kind": r["kind"], "active": bool(r["active"])}
+                   for r in con.execute("SELECT * FROM finance_fixed ORDER BY sort").fetchall()]
+    ratio_items = [{"key": r["key"], "label": r["label"], "pct": r["pct"], "basis": r["basis"]}
+                   for r in con.execute("SELECT * FROM finance_ratios ORDER BY sort").fetchall()]
+
+    tph = ",".join("?" * len(days))
+    txns = [{"day": r["day"], "payee": r["payee"], "amount": round(r["amount"], 2),
+             "category": r["category"], "kind": r["kind"], "account": r["account"], "source": r["source"]}
+            for r in con.execute("SELECT * FROM finance_txns WHERE day IN (%s) ORDER BY day DESC, id DESC LIMIT 40" % tph,
+                                 [d.isoformat() for d in days]).fetchall()]
+    txn_total = round(sum(t["amount"] for t in txns if t["kind"] != "income"), 2)
+
+    return jsonify({
+        "period": period, "label": label,
+        "revenue": round(rev, 2),
+        "channels": [{"source": s, "net": round(c["bc"].get(s, {}).get("net", 0), 2)} for s in ("pos", "doordash", "ubereats", "grubhub")],
+        "food": round(c["food"], 2), "labor": round(c["labor"], 2), "labor_hours": round(c["lh"], 2),
+        "delivery_fees": round(c["fees"], 2), "processing": round(c["proc"], 2), "royalties": round(c["roy"], 2),
+        "fixed": round(c["fixed"], 2), "fixed_monthly": round(fixed_cash_m, 2), "noncash": round(c["noncash"], 2),
+        "costs": costs,
+        "profit": round(c["net"], 2), "book_profit": round(c["book"], 2),
+        "margin": round(c["net"] / rev * 100, 1) if rev else 0,
+        "labor_pct": round(c["labor"] / rev * 100, 1) if rev else 0,
+        "prime": round(prime, 2), "prime_pct": round(prime / rev * 100, 1) if rev else 0,
+        "breakeven_daily": breakeven_daily,
+        "prev": {"revenue": round(p["rev"], 2), "labor": round(p["labor"], 2), "profit": round(p["net"], 2)},
+        "projection": proj,
+        "days": c["nd"], "total_days": total_days,
+        "recon": recon,
+        "fixed_items": fixed_items, "ratio_items": ratio_items,
+        "txns": txns, "txn_total": txn_total, "food_actual": bool(c["cogs_n"]), "cogs_receipts": c["cogs_n"],
+        "txns_connected": bool(con.execute("SELECT 1 FROM finance_txns LIMIT 1").fetchone()),
+        "qbo_connected": bool(con.execute("SELECT 1 FROM finance_pnl LIMIT 1").fetchone()),
+        "wages_placeholder": get_setting(con, "wages_placeholder") == "1",
+    })
+
+@app.route("/api/finance/settings", methods=["POST"])
+def api_finance_settings():
+    require_owner()
+    con = db()
+    d = request.get_json(force=True, silent=True) or {}
+    now = int(time.time())
+    if "ratio" in d:
+        try:
+            con.execute("UPDATE finance_ratios SET pct=?,updated=? WHERE key=?",
+                        (max(0.0, min(100.0, float(d["pct"]))), now, str(d["ratio"])[:40]))
+        except Exception: pass
+    if "fixed" in d:
+        k = str(d["fixed"])[:40]
+        if "monthly" in d:
+            try: con.execute("UPDATE finance_fixed SET monthly=?,updated=? WHERE key=?",
+                             (max(0.0, float(d["monthly"])), now, k))
+            except Exception: pass
+        if "active" in d:
+            con.execute("UPDATE finance_fixed SET active=?,updated=? WHERE key=?",
+                        (1 if d["active"] else 0, now, k))
+        if d.get("new") and d.get("label"):
+            try: con.execute("""INSERT OR IGNORE INTO finance_fixed(key,label,monthly,kind,sort,active,updated)
+                                VALUES(?,?,?,?,?,1,?)""",
+                             (k, str(d["label"])[:40], float(d.get("monthly") or 0), "fixed", 99, now))
+            except Exception: pass
+        if d.get("remove"):
+            con.execute("DELETE FROM finance_fixed WHERE key=?", (k,))
+    con.commit()
+    return jsonify({"ok": True})
+
+@app.route("/api/finance/ingest", methods=["POST"])
+def api_finance_ingest():
+    con = db()
+    d = request.get_json(force=True, silent=True) or {}
+    tok = get_setting(con, "sales_token", "")
+    if not tok or str(d.get("token", "")) != tok:
+        return jsonify({"ok": False, "error": "bad token"}), 403
+    import json as _json
+    saved = 0
+    p = d.get("pnl")
+    if p:
+        def f(x):
+            try: return float(x or 0)
+            except Exception: return 0.0
+        con.execute("""INSERT INTO finance_pnl(period_key,label,income,cogs,gross_profit,expenses,net,categories,period_start,period_end,updated)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(period_key) DO UPDATE SET label=excluded.label,income=excluded.income,cogs=excluded.cogs,
+                         gross_profit=excluded.gross_profit,expenses=excluded.expenses,net=excluded.net,
+                         categories=excluded.categories,period_start=excluded.period_start,period_end=excluded.period_end,updated=excluded.updated""",
+                    (str(p.get("period_key", "month"))[:40], str(p.get("label", ""))[:60],
+                     f(p.get("income")), f(p.get("cogs")), f(p.get("gross_profit")),
+                     f(p.get("expenses")), f(p.get("net")), _json.dumps(p.get("categories") or [])[:20000],
+                     str(p.get("period_start", ""))[:10], str(p.get("period_end", ""))[:10], int(time.time())))
+        saved += 1
+        if d.get("autotune") and f(p.get("income")) > 0:
+            inc = f(p.get("income")); cats = p.get("categories") or []
+            pos = sum(f(x.get("amount")) for x in cats if x.get("kind") == "income" and "pos" in str(x.get("group", "")).lower()) or inc
+            def grp(name):
+                return sum(f(x.get("amount")) for x in cats if name in str(x.get("group", "")).lower())
+            tune = {"food": (f(p.get("cogs")) / inc * 100, inc),
+                    "royalties": (grp("royalt") / inc * 100, inc),
+                    "processing": (grp("cardpointe") / pos * 100 if pos else 0, pos)}
+            for key, (pct, base) in tune.items():
+                if base and 0 < pct < 100:
+                    con.execute("UPDATE finance_ratios SET pct=?,updated=? WHERE key=?",
+                                (round(pct, 2), int(time.time()), key))
+    for it in (d.get("fixed") or []):
+        try:
+            con.execute("UPDATE finance_fixed SET monthly=?,updated=? WHERE key=?",
+                        (float(it.get("monthly") or 0), int(time.time()), str(it.get("key", ""))[:40]))
+        except Exception: pass
+    day = str(d.get("day", "")).strip() or _today_key()
+    for it in (d.get("expenses") or []):
+        cat = str(it.get("category", "Uncategorized"))[:60]
+        try: amt = float(it.get("amount") or 0)
+        except Exception: amt = 0.0
+        con.execute("""INSERT INTO finance_expenses(category,day,amount,source,updated) VALUES(?,?,?,?,?)
+                       ON CONFLICT(category,day) DO UPDATE SET amount=excluded.amount, updated=excluded.updated""",
+                    (cat, day, amt, str(d.get("source", "quickbooks")), int(time.time())))
+        saved += 1
+    for it in (d.get("txns") or []):
+        try: amt = float(it.get("amount") or 0)
+        except Exception: amt = 0.0
+        ext = str(it.get("ext_id") or "")[:120]
+        if not ext:
+            ext = hashlib.sha1(("%s|%s|%s|%s" % (it.get("day"), it.get("payee"), amt, it.get("category"))).encode()).hexdigest()
+        con.execute("""INSERT INTO finance_txns(ext_id,day,payee,descr,amount,category,kind,account,source,updated)
+                       VALUES(?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(ext_id) DO UPDATE SET day=excluded.day,payee=excluded.payee,amount=excluded.amount,
+                         category=excluded.category,kind=excluded.kind,account=excluded.account,updated=excluded.updated""",
+                    (ext, str(it.get("day", ""))[:10] or day, str(it.get("payee", ""))[:80], str(it.get("descr", ""))[:200],
+                     amt, str(it.get("category", "Uncategorized"))[:60], str(it.get("kind", "expense"))[:20],
+                     str(it.get("account", ""))[:40], str(it.get("source", "gmail"))[:40], int(time.time())))
+        saved += 1
+    con.commit()
+    return jsonify({"ok": True, "saved": saved})
 
 @app.route("/api/state")
 def api_state():
@@ -1538,6 +1905,12 @@ def schedule_page():
     if not valid_owner_cookie(db()):
         return redirect("/owner/login")
     return render_template("schedule.html")
+
+@app.route("/finances")
+def finances_page():
+    if not valid_owner_cookie(db()):
+        return redirect("/owner/login")
+    return render_template("finances.html")
 
 @app.route("/api/sched")
 def api_sched():
