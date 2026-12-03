@@ -533,7 +533,9 @@ def _public_gate():
         return
     p = request.path
     if (p == "/owner/login" or p.startswith("/static/")
-            or p in ("/favicon.ico",)):
+            or p in ("/favicon.ico", "/api/sales/ingest")):
+        # /api/sales/ingest carries its own token password (checked in the route),
+        # so the live-sales watcher can post over the public URL without a cookie.
         return
     if p.startswith("/api/"):
         abort(401)
