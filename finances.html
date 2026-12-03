@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Finances — Shah's Halal</title>
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="theme-color" content="#14110e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Finances">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:#14110e;color:#f4efe7;
+    font-family:"IBM Plex Sans",-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%}
+  .disp{font-family:"Bricolage Grotesque",system-ui,sans-serif;letter-spacing:-.01em}
+  .top{position:sticky;top:0;z-index:5;background:#14110e;border-bottom:1px solid #2a241d;padding:14px 16px 0}
+  .top .ttl{font-size:22px;font-weight:800;line-height:1;font-family:"Bricolage Grotesque",system-ui,sans-serif;letter-spacing:-.01em}
+  .top .sub{font-size:12.5px;color:#b06d10;font-weight:600;margin-top:3px}
+  .tabs{display:flex;gap:4px;margin-top:12px;background:#1c1811;border:1px solid #2a241d;border-radius:13px;padding:4px}
+  .tabs button{flex:1;border:0;background:transparent;color:#9a8f80;font:700 13.5px "IBM Plex Sans",sans-serif;padding:9px 6px;border-radius:10px;cursor:pointer}
+  .tabs button.on{background:#b06d10;color:#fff}
+  .wrap{padding:14px 14px 100px;max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+  .card{background:#1c1811;border:1px solid #2a241d;border-radius:18px;padding:16px}
+  .card h2{margin:0 0 12px;font-size:12.5px;letter-spacing:.07em;text-transform:uppercase;color:#9a8f80;font-weight:700}
+  .hero{text-align:center;padding:22px 16px}
+  .hero .lbl{font-size:12.5px;letter-spacing:.07em;text-transform:uppercase;color:#9a8f80;font-weight:700}
+  .hero .big{font-size:46px;font-weight:800;line-height:1.05;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+  .hero .mg{font-size:14px;color:#9a8f80}
+  .pos{color:#58c27d}.neg{color:#e07a7a}
+  .plrow{display:flex;justify-content:space-between;align-items:baseline;padding:11px 2px;border-bottom:1px solid #241f18}
+  .plrow:last-child{border-bottom:0}
+  .plrow .k{font-size:15px}.plrow .k small{display:block;color:#8a8072;font-size:11.5px;margin-top:1px}
+  .plrow .v{font-size:15.5px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .plrow.sub .k{color:#b9ad9c;font-size:13.5px;padding-left:12px}.plrow.sub .v{font-weight:500;color:#b9ad9c;font-size:13.5px}
+  .plrow.minus .v{color:#d8b48a}
+  .plrow.total{border-top:2px solid #333;margin-top:4px;padding-top:13px}
+  .plrow.total .k{font-weight:800;font-size:16px}.plrow.total .v{font-weight:800;font-size:19px}
+  .chip{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:8px}
+  .chip.up{background:#17351f;color:#58c27d}.chip.down{background:#3a211f;color:#e07a7a}.chip.flat{background:#2a241d;color:#9a8f80}
+  .row{display:flex;justify-content:space-between;align-items:center;padding:9px 2px}
+  .row .k{font-size:14.5px}.row .v{font-size:15px;font-weight:650;font-variant-numeric:tabular-nums}
+  .banner{background:#201b12;border:1px solid #5a4a22;border-radius:14px;padding:13px 15px;font-size:13.5px;color:#e6c98f;line-height:1.5}
+  .banner b{color:#f0a830}
+  .editrow{display:flex;justify-content:space-between;align-items:center;padding:10px 2px;border-bottom:1px solid #241f18}
+  .editrow:last-child{border-bottom:0}
+  .editrow .k{font-size:14px;color:#c9bdac}
+  .editrow input{width:96px;text-align:right;padding:8px 10px;font-size:15px;border-radius:10px;border:1px solid #3a342c;background:#211c16;color:#fff;font-variant-numeric:tabular-nums}
+  .editrow input:focus{outline:none;border-color:#b06d10}
+  .note{color:#8a8072;font-size:12px;text-align:center;line-height:1.5}
+  .loading{color:#9a8f80;text-align:center;padding:60px 0}
+  .toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:#2a241d;color:#f4efe7;
+    padding:10px 16px;border-radius:999px;font-size:13.5px;opacity:0;transition:opacity .2s;z-index:90;pointer-events:none;border:1px solid #3a342c}
+  .toast.show{opacity:1}
+  .big{font-size:40px;font-weight:800;line-height:1.05;font-variant-numeric:tabular-nums}
+  .sub2{color:#8a8072;font-size:12px}
+  .gauge{position:relative;height:12px;border-radius:999px;background:#241f18;overflow:hidden;margin:2px 0 14px}
+  .gfill{height:100%;border-radius:999px;transition:width .5s}
+  .gfill.good{background:#3f9e63}.gfill.ok{background:#c98b2f}.gfill.high{background:#c25a5a}
+  .gmark{position:absolute;top:-2px;width:2px;height:16px;background:#5a5147}
+  .growrow{display:flex;align-items:center;gap:16px}
+  .growrow .big{font-size:34px}
+  .gnote{font-size:13px;color:#c9bdac;line-height:1.5}
+  .pill{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:2px 9px;border-radius:999px}
+  .pill.good{background:#17351f;color:#6fd392}.pill.ok{background:#3a2f17;color:#e0b45e}.pill.high{background:#3a211f;color:#e58a8a}
+  .bar{margin:10px 0}
+  .brow{display:flex;justify-content:space-between;font-size:13.5px;margin-bottom:5px}
+  .brow .bk{color:#d7cdbd}.brow .bv{color:#9a8f80;font-variant-numeric:tabular-nums}
+  .btrack{height:8px;border-radius:999px;background:#241f18;overflow:hidden}
+  .bfill{height:100%;border-radius:999px;background:#5a7d9e;transition:width .5s}
+  .bfill.hot{background:#c87f4a}
+  .insight p{margin:0;font-size:14px;line-height:1.6;color:#d7cdbd}
+  .insight b{color:#f4efe7}
+  .recon .rhead{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px}
+  .recon .rlbl{font-size:14px;color:#c9bdac;font-weight:600}
+  .sgrp{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#8a8072;font-weight:700;margin:14px 0 2px}
+  .sgrp:first-child{margin-top:0}
+  .editrow.off{opacity:.45}
+  .editrow .k small{display:block;color:#8a8072;font-size:11px;margin-top:1px}
+  .ival{display:flex;align-items:center;gap:4px}
+  .ival .iu{color:#8a8072;font-size:13px}
+  .ival input{width:84px}
+  .tgl{display:inline-block;position:relative;width:34px;height:20px;vertical-align:middle;margin-right:8px}
+  .tgl input{opacity:0;width:0;height:0;position:absolute}
+  .tgl span{position:absolute;inset:0;background:#3a342c;border-radius:999px;transition:.2s}
+  .tgl span:before{content:"";position:absolute;width:14px;height:14px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+  .tgl input:checked+span{background:#b06d10}.tgl input:checked+span:before{transform:translateX(14px)}
+  .txn{display:flex;justify-content:space-between;align-items:center;padding:9px 2px;border-bottom:1px solid #241f18}
+  .txn:last-of-type{border-bottom:0}
+  .tx-l{display:flex;flex-direction:column;min-width:0}
+  .tx-p{font-size:14px;color:#e7ddcd;font-weight:600}
+  .tx-m{font-size:11.5px;color:#8a8072;margin-top:1px}
+  .tx-a{font-size:15px;font-weight:650;color:#d8b48a;font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:10px}
+  .tx-a.pos{color:#58c27d}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="ttl">Finances</div>
+  <div class="sub" id="store">Shah's Halal — Groton</div>
+  <div class="tabs" id="tabs">
+    <button data-p="today" class="on">Today</button>
+    <button data-p="week">This week</button>
+    <button data-p="month">This month</button>
+  </div>
+</header>
+<div class="wrap" id="root"><div class="loading">Loading…</div></div>
+<div class="toast" id="toast"></div>
+{% if embed %}
+<style>.top .ttl,.top .sub{display:none}.top{padding-top:6px;border-bottom:0}body{background:transparent}.wrap{padding:8px 0 20px}</style>
+<script>
+(function(){function post(){try{parent.postMessage({shFinH:document.documentElement.scrollHeight},"*");}catch(e){}}
+try{new ResizeObserver(post).observe(document.body);}catch(e){}
+window.addEventListener("load",post);setInterval(post,1200);})();
+</script>
+{% endif %}
+<script src="/static/finances.js"></script>
+{% if not embed %}<script src="/static/nav.js"></script>{% endif %}
+</body>
+</html>

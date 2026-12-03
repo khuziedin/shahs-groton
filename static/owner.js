@@ -120,7 +120,7 @@
     }
 
     html+='<div class="card"><h2>Open</h2><div class="links">'+
-      '<a href="/finances">Finances</a>'+
+      '<a href="/sales">Sales</a>'+
       '<a href="/schedule">Schedule</a>'+
       '<a href="/kiosk">Clock in / out</a>'+
       '<a href="/admin">Manager console</a>'+

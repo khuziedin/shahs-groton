@@ -1977,7 +1977,7 @@ def schedule_page():
 def finances_page():
     if not valid_owner_cookie(db()):
         return redirect("/owner/login")
-    return render_template("finances.html")
+    return render_template("finances.html", embed=request.args.get("embed"))
 
 @app.route("/api/sched")
 def api_sched():
@@ -2621,39 +2621,128 @@ def _sales_day_rows(con, day):
         tg += g; tn += n; to += o
     return out, {"gross": tg, "net": tn, "orders": int(to)}
 
+def _sales_totals(con, day):
+    r = con.execute("SELECT COALESCE(SUM(net),0) net, COALESCE(SUM(gross),0) gross, "
+                    "COALESCE(SUM(orders),0) orders FROM sales_live WHERE day=?", (day,)).fetchone()
+    return {"net": r["net"] or 0.0, "gross": r["gross"] or 0.0, "orders": int(r["orders"] or 0)}
+
+def _sales_range_net(con, d1, d2):
+    r = con.execute("SELECT COALESCE(SUM(net),0) net FROM sales_live WHERE day>=? AND day<=?",
+                    (d1, d2)).fetchone()
+    return r["net"] or 0.0
+
+def _pct(cur, base):
+    if not base:
+        return None
+    return (cur - base) / base * 100.0
+
+def _cmp_cell(cur, base, caption):
+    """Small comparison block: arrow, % change, caption."""
+    p = _pct(cur, base)
+    if p is None:
+        body = '<div style="font:700 15px Arial;color:#9a8f80">—</div>'
+    else:
+        up = p >= 0
+        col = "#1a7f37" if up else "#c0392b"
+        arrow = "&#9650;" if up else "&#9660;"
+        body = (f'<div style="font:700 15px Arial;color:{col}">{arrow} {abs(p):.0f}%</div>'
+                f'<div style="font:12px Arial;color:#8a8072">vs ${base:,.0f}</div>')
+    return (f'<td style="padding:10px 12px;border:1px solid #eee;border-radius:10px;vertical-align:top">'
+            f'<div style="font:11px Arial;text-transform:uppercase;letter-spacing:.04em;color:#8a8072;margin-bottom:3px">{caption}</div>'
+            f'{body}</td>')
+
 def send_daily_sales_email(con, day, test=False):
-    """Daily sales digest for one day, sent from the tablet (same email path as the
-    hours report). `day` is a date object."""
+    """Professional daily sales report for one day (date object), sent from the tablet."""
     dk = day.isoformat()
     rows, tot = _sales_day_rows(con, dk)
-    label = day.strftime("%A, %b %-d")
+    label = day.strftime("%A, %B %-d, %Y")
     any_data = any(r["has"] for r in rows)
+
+    net = tot["net"]; gross = tot["gross"]; orders = tot["orders"]
+    aov = (gross / orders) if orders else 0.0
+
+    # Comparisons
+    prev_wk = (day - timedelta(days=7))
+    lw = _sales_totals(con, prev_wk.isoformat())
+    # trailing 4 same-weekdays average (excluding this day)
+    sw_nets = [_sales_totals(con, (day - timedelta(days=7 * k)).isoformat())["net"] for k in range(1, 5)]
+    sw_nets = [x for x in sw_nets if x > 0]
+    avg4 = (sum(sw_nets) / len(sw_nets)) if sw_nets else 0.0
+    # week-to-date (Monday..day) vs previous week same span
+    mon = day - timedelta(days=(day.weekday()))
+    wtd = _sales_range_net(con, mon.isoformat(), dk)
+    pmon = mon - timedelta(days=7)
+    pwtd = _sales_range_net(con, pmon.isoformat(), (day - timedelta(days=7)).isoformat())
+
+    COLORS = {"pos": "#d98e2b", "doordash": "#e24536", "ubereats": "#2fa968", "grubhub": "#e8622a"}
+
     if any_data:
-        t = ['<table style="border-collapse:collapse;width:100%">',
-             f'<tr><th {TH}>Channel</th><th {THR}>Orders</th><th {THR}>Gross</th><th {THR}>Net</th></tr>']
+        # Headline band
+        head = (
+            '<table width="100%" style="border-collapse:collapse;background:#14110e;border-radius:14px">'
+            '<tr><td style="padding:22px 24px">'
+            f'<div style="font:12px Arial;text-transform:uppercase;letter-spacing:.08em;color:#d6a456">Net sales</div>'
+            f'<div style="font:800 40px Arial;color:#ffffff;line-height:1.1;margin:2px 0">${net:,.2f}</div>'
+            f'<div style="font:13px Arial;color:#b7ad9c">${gross:,.2f} gross &middot; {orders} orders &middot; ${aov:,.2f} avg order</div>'
+            '</td></tr></table>')
+
+        # Comparison row
+        cmp_row = ('<table width="100%" style="border-collapse:separate;border-spacing:8px 0;margin:14px 0"><tr>'
+                   + _cmp_cell(net, lw["net"], f'vs last {day.strftime("%A")}')
+                   + _cmp_cell(net, avg4, "vs 4-wk avg")
+                   + _cmp_cell(wtd, pwtd, "week so far")
+                   + '</tr></table>')
+
+        # Channel table with mix bar
+        trows = []
         for r in rows:
+            col = COLORS.get(r["source"], "#999")
             if not r["has"]:
-                t.append(f'<tr><td {TD}>{r["label"]}</td><td {TDR} colspan="3">'
-                         f'<span style="color:#b00">no data</span></td></tr>')
+                trows.append(f'<tr><td {TD}><span style="color:{col}">&#9632;</span> {r["label"]}</td>'
+                             f'<td {TDR} colspan="4"><span style="color:#b9b0a2">no data</span></td></tr>')
                 continue
-            t.append(f'<tr><td {TD}>{r["label"]}</td><td {TDR}>{r["orders"] or "—"}</td>'
-                     f'<td {TDR}>${r["gross"]:,.2f}</td><td {TDR}><b>${r["net"]:,.2f}</b></td></tr>')
-        t.append(f'<tr><td style="padding:10px;font:bold 14px Arial;border-top:2px solid #333">TOTAL</td>'
-                 f'<td {TDR} style="border-top:2px solid #333"><b>{tot["orders"] or "—"}</b></td>'
-                 f'<td {TDR} style="border-top:2px solid #333"><b>${tot["gross"]:,.2f}</b></td>'
-                 f'<td {TDR} style="border-top:2px solid #333"><b>${tot["net"]:,.2f}</b></td></tr></table>')
-        inner = (f'<div style="font:15px Arial;color:#333;margin-bottom:12px">Sales for <b>{label}</b>.</div>'
-                 + "".join(t)
-                 + '<div style="color:#888;font:12px Arial;margin-top:14px">Gross = customer sales · '
-                   'Net = your payout after platform fees. Figures are each channel\'s own daily totals.</div>')
-        txt = ([f'Sales for {label}', ""]
-               + [f'{r["label"][:14]:<14} net ${r["net"]:>9,.2f}  gross ${r["gross"]:>9,.2f}'
-                  for r in rows if r["has"]]
-               + ["", f'{"TOTAL":<14} net ${tot["net"]:>9,.2f}  gross ${tot["gross"]:>9,.2f}'])
+            share = (r["net"] / net * 100.0) if net else 0.0
+            caov = (r["gross"] / r["orders"]) if r["orders"] else 0.0
+            bar = (f'<div style="background:#eee;border-radius:6px;height:7px;width:90px;overflow:hidden">'
+                   f'<div style="background:{col};height:7px;width:{max(2,min(100,share)):.0f}%"></div></div>')
+            trows.append(
+                f'<tr><td {TD}><span style="color:{col}">&#9632;</span> <b>{r["label"]}</b></td>'
+                f'<td {TDR}>{r["orders"] or "—"}</td>'
+                f'<td {TDR}>${r["gross"]:,.2f}</td>'
+                f'<td {TDR}><b>${r["net"]:,.2f}</b></td>'
+                f'<td style="padding:8px 10px;border-bottom:1px solid #eee">{bar}'
+                f'<div style="font:11px Arial;color:#8a8072">{share:.0f}% &middot; ${caov:,.0f}/order</div></td></tr>')
+        table = ('<table style="border-collapse:collapse;width:100%">'
+                 f'<tr><th {TH}>Channel</th><th {THR}>Orders</th><th {THR}>Gross</th><th {THR}>Net</th>'
+                 f'<th {TH} style="text-align:left">Mix</th></tr>'
+                 + "".join(trows)
+                 + f'<tr><td style="padding:11px 10px;font:bold 14px Arial;border-top:2px solid #333">TOTAL</td>'
+                   f'<td {TDR} style="border-top:2px solid #333"><b>{orders or "—"}</b></td>'
+                   f'<td {TDR} style="border-top:2px solid #333"><b>${gross:,.2f}</b></td>'
+                   f'<td {TDR} style="border-top:2px solid #333"><b>${net:,.2f}</b></td>'
+                   f'<td style="border-top:2px solid #333"></td></tr></table>')
+
+        inner = (head + cmp_row
+                 + '<div style="font:700 13px Arial;color:#333;margin:6px 0 8px;text-transform:uppercase;letter-spacing:.03em">By channel</div>'
+                 + table
+                 + '<div style="color:#8a8072;font:12px Arial;margin-top:14px;line-height:1.5">'
+                   'Gross = customer sales before platform fees &middot; Net = your payout after fees. '
+                   'Each channel reports its own daily total; today locks to final once the day closes.</div>')
+        txt = ([f'Sales report — {label}', "",
+                f'Net ${net:,.2f} | Gross ${gross:,.2f} | {orders} orders | ${aov:,.2f} avg',
+                f'vs last {day.strftime("%A")}: ${lw["net"]:,.2f}   4-wk avg: ${avg4:,.2f}',
+                f'Week so far ${wtd:,.2f} (last week ${pwtd:,.2f})', "", "By channel:"]
+               + [f'  {r["label"][:12]:<12} net ${r["net"]:>9,.2f}  gross ${r["gross"]:>9,.2f}  {r["orders"]} ord'
+                  for r in rows if r["has"]])
     else:
         inner = '<div style="font:14px Arial;color:#555">No sales recorded for this day.</div>'
-        txt = [f'Sales for {label}', "", "No sales recorded."]
-    subject = f'{"[TEST] " if test else ""}Daily sales — {label} · ${tot["net"]:,.0f} net'
+        txt = [f'Sales report — {label}', "", "No sales recorded."]
+
+    arrow = ""
+    p = _pct(net, lw["net"])
+    if p is not None:
+        arrow = f' ({"+" if p >= 0 else ""}{p:.0f}% vs last wk)'
+    subject = f'{"[TEST] " if test else ""}Sales {day.strftime("%a %b %-d")} — ${net:,.0f} net{arrow}'
     to = get_setting(con, "report_email")
     cc = get_setting(con, "sales_report_cc") or None
     return _send(con, to, subject, inner, "\n".join(txt), cc=cc,

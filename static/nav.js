@@ -1,7 +1,7 @@
 (function () {
   var ALL = {
     home:  { href: "/owner",     label: "Home",      icon: "⌂" },
-    fin:   { href: "/finances",  label: "Finances",  icon: "$" },
+    fin:   { href: "/sales",     label: "Sales",     icon: "$" },
     sched: { href: "/schedule",  label: "Schedule",  icon: "▦" },
     inv:   { href: "/inventory", label: "Inventory", icon: "▤" },
     con:   { href: "/admin",     label: "Console",   icon: "⚙" }
