@@ -127,6 +127,8 @@
     (d.costs||[]).forEach(function(c){ html+=plrow(c.label, "− "+money(c.amount), c.note, "minus"); });
     html+='<div class="plrow total"><div class="k">Net profit</div><div class="v '+pcls+'">'+money(d.profit)+(d.revenue?(" · "+d.margin+"%"):"")+'</div></div></div>';
 
+    html+='<div class="card" id="saleshist"><h2>Daily sales history</h2><div class="loading" style="padding:18px 0">Loading…</div></div>';
+
     html+=barsCard(d);
     html+=driverLine(d);
     html+=txnsCard(d);
@@ -156,6 +158,51 @@
 
     root.innerHTML=html;
     wire();
+    loadHistory();
+  }
+
+  function fmtDay(s){
+    try{ var p=String(s).split("-"); var dt=new Date(+p[0],+p[1]-1,+p[2]);
+      return dt.toLocaleDateString([],{weekday:"short",month:"short",day:"numeric"}); }
+    catch(e){ return s; }
+  }
+
+  async function loadHistory(){
+    var el=document.getElementById("saleshist"); if(!el) return;
+    var r;
+    try{ r=await fetch("/api/sales/history?days=120",{credentials:"same-origin"}); }
+    catch(e){ el.innerHTML='<h2>Daily sales history</h2><div class="note" style="text-align:left">Couldn\'t load.</div>'; return; }
+    if(!r.ok){ el.innerHTML='<h2>Daily sales history</h2><div class="note" style="text-align:left">Couldn\'t load.</div>'; return; }
+    var d=await r.json(), days=(d&&d.days)||[];
+    var h='<h2>Daily sales history</h2>';
+    if(!days.length){
+      h+='<div class="note" style="text-align:left">No sales recorded yet. Once the live feed is running, every day shows here and stays locked in.</div>';
+    } else {
+      days.forEach(function(x){
+        var badge = x.is_today ? '<span class="chip flat">live</span>'
+                  : (x.final ? '' : '<span class="chip flat">pending</span>');
+        var chips = (x.channels||[]).filter(function(c){return c.has;}).map(function(c){
+          return esc(c.label)+' '+money(c.net);
+        }).join(" · ");
+        h+='<div class="plrow"><div class="k">'+fmtDay(x.day)+' '+badge+
+           (chips?'<small>'+chips+'</small>':'')+'</div>'+
+           '<div class="v">'+money(x.net)+
+           '<small style="display:block;color:#8a8072;font-size:11.5px;font-weight:500;text-align:right">'+money(x.gross)+' gross</small>'+
+           '</div></div>';
+      });
+    }
+    h+='<div style="margin-top:12px"><button id="mailSales" style="border:0;background:#2a241d;color:#e7ddcd;'+
+       'font:700 13px \'IBM Plex Sans\',sans-serif;padding:9px 14px;border-radius:10px;cursor:pointer">'+
+       '✉ Email yesterday\'s sales</button></div>';
+    el.innerHTML=h;
+    var b=document.getElementById("mailSales");
+    if(b) b.onclick=async function(){
+      b.disabled=true; var old=b.textContent; b.textContent="Sending…";
+      try{ var rr=await fetch("/api/sales/report_test",{method:"POST",credentials:"same-origin"});
+        var jj=await rr.json(); toast(jj.ok?("Sent test for "+jj.day):("Failed: "+(jj.msg||"error"))); }
+      catch(e){ toast("Network error"); }
+      b.disabled=false; b.textContent=old;
+    };
   }
 
   function saveS(body,msg){
