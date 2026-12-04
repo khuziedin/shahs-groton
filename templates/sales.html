@@ -83,6 +83,20 @@
   .btn{display:block;width:100%;border:0;background:#2a241d;color:#e7ddcd;font:700 13.5px "IBM Plex Sans",sans-serif;padding:12px;border-radius:12px;cursor:pointer;margin-top:4px}
   .btn:active{background:#332c23}
   #finframe{width:100%;border:0;background:transparent;min-height:400px}
+  /* items */
+  .seg{display:flex;gap:4px;background:#1c1811;border:1px solid #2a241d;border-radius:12px;padding:4px;margin-bottom:12px}
+  .seg button{flex:1;border:0;background:transparent;color:#9a8f80;font:700 13px "IBM Plex Sans",sans-serif;padding:8px;border-radius:9px;cursor:pointer}
+  .seg button.on{background:#2a241d;color:#f4efe7}
+  .irow{display:flex;align-items:center;gap:11px;padding:11px 4px;border-bottom:1px solid #241f18}
+  .irank{width:22px;text-align:center;font-weight:800;color:#8a8072;font-variant-numeric:tabular-nums;flex:none}
+  .iinfo{flex:1;min-width:0}
+  .iname{font-size:14.5px;font-weight:650;color:#f4efe7}
+  .ichips{font-size:11.5px;color:#8a8072;margin-top:3px;display:flex;gap:6px;flex-wrap:wrap}
+  .ichip{display:inline-flex;align-items:center;gap:4px}
+  .iqty{text-align:right;white-space:nowrap}
+  .iqty b{font-size:19px;font-variant-numeric:tabular-nums}
+  .iqty small{display:block;color:#8a8072;font-size:11.5px}
+  .idot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
   .toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:#2a241d;color:#f4efe7;
     padding:10px 16px;border-radius:999px;font-size:13.5px;opacity:0;transition:opacity .2s;z-index:90;pointer-events:none;border:1px solid #3a342c}
   .toast.show{opacity:1}
@@ -94,12 +108,14 @@
   <div class="sub">Live totals &amp; day-by-day history</div>
   <div class="tabs" id="tabs">
     <button data-p="sales" class="on">Sales</button>
+    <button data-p="items">Items</button>
     <button data-p="fin">Finances</button>
   </div>
 </header>
 
 <div class="wrap">
   <div class="pane on" id="pane-sales"><div class="loading">Loading…</div></div>
+  <div class="pane" id="pane-items"><div class="loading">Loading…</div></div>
   <div class="pane" id="pane-fin">
     <iframe id="finframe" src="about:blank" scrolling="no"></iframe>
   </div>

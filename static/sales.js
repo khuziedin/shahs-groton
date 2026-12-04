@@ -146,7 +146,49 @@
     open[day]=!open[day]; el.classList.toggle("open");
   });
 
-  // tabs: Sales | Finances (iframe lazy-load + auto height)
+  // ---- Items tab ----
+  var itemsPeriod = "today", itemsLoaded = false;
+  var CHLAB = {pos:"POS", doordash:"DoorDash", ubereats:"Uber", grubhub:"Grubhub"};
+  async function loadItems(){
+    var el = document.getElementById("pane-items"); if(!el) return;
+    var head = '<div class="seg" id="iseg">'+
+      ['today','week','month'].map(function(p){
+        return '<button data-ip="'+p+'"'+(p===itemsPeriod?' class="on"':'')+'>'+
+          (p==='today'?'Today':p==='week'?'This week':'This month')+'</button>';}).join('')+'</div>';
+    var r;
+    try{ r = await fetch("/api/items/summary?period="+itemsPeriod,{credentials:"same-origin"}); }
+    catch(e){ el.innerHTML = head+'<div class="empty">Network error.</div>'; wireSeg(); return; }
+    if(r.status===401){ location.href="/owner/login"; return; }
+    if(!r.ok){ el.innerHTML = head+'<div class="empty">Couldn\'t load.</div>'; wireSeg(); return; }
+    var d = await r.json(), items = d.items||[];
+    var h = head;
+    if(!items.length){
+      h += '<div class="empty">No item data yet for this period.<br>Items populate once the item feed runs.</div>';
+      el.innerHTML = h; wireSeg(); return;
+    }
+    var maxQ = items[0].qty||1, totalQ = items.reduce(function(s,x){return s+x.qty;},0);
+    h += '<div class="card" style="padding:14px 15px 6px"><h2 style="margin-bottom:2px">Items sold · '+
+         Math.round(totalQ).toLocaleString()+' total</h2></div>';
+    items.forEach(function(it,i){
+      var chips = Object.keys(it.by||{}).sort(function(a,b){return it.by[b]-it.by[a];}).map(function(k){
+        return '<span class="ichip"><span class="idot" style="background:'+(COL[k]||"#888")+'"></span>'+
+               CHLAB[k]+' '+Math.round(it.by[k])+'</span>';}).join('');
+      h += '<div class="irow"><div class="irank">'+(i+1)+'</div>'+
+        '<div class="iinfo"><div class="iname">'+esc(it.item)+'</div>'+
+          (chips?'<div class="ichips">'+chips+'</div>':'')+'</div>'+
+        '<div class="iqty"><b>'+Math.round(it.qty)+'</b>'+(it.sales?'<small>'+money(it.sales)+'</small>':'')+'</div></div>';
+    });
+    el.innerHTML = h; wireSeg();
+  }
+  function wireSeg(){
+    var seg = document.getElementById("iseg"); if(!seg) return;
+    seg.addEventListener("click", function(e){
+      var b = e.target.closest("button"); if(!b) return;
+      itemsPeriod = b.getAttribute("data-ip"); loadItems();
+    });
+  }
+
+  // tabs: Sales | Items | Finances (iframe lazy-load + auto height)
   var finLoaded=false, frame=document.getElementById("finframe");
   window.addEventListener("message", function(ev){
     if(ev.data && ev.data.shFinH){ frame.style.height=(ev.data.shFinH+20)+"px"; }
@@ -156,9 +198,14 @@
     var p=b.getAttribute("data-p");
     [].forEach.call(this.querySelectorAll("button"),function(x){x.classList.toggle("on",x===b);});
     document.getElementById("pane-sales").classList.toggle("on",p==="sales");
+    document.getElementById("pane-items").classList.toggle("on",p==="items");
     document.getElementById("pane-fin").classList.toggle("on",p==="fin");
-    document.querySelector(".top .sub").textContent = p==="fin" ? "Profit & loss — configure under settings" : "Live totals & day-by-day history";
+    document.querySelector(".top .sub").textContent =
+      p==="fin" ? "Profit & loss — configure under settings"
+      : p==="items" ? "What's selling across every channel"
+      : "Live totals & day-by-day history";
     if(p==="fin" && !finLoaded){ finLoaded=true; frame.src="/finances?embed=1"; }
+    if(p==="items" && !itemsLoaded){ itemsLoaded=true; loadItems(); }
   });
 
   load();

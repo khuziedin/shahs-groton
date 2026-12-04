@@ -241,6 +241,15 @@ def init_db():
         final INTEGER DEFAULT 0,
         PRIMARY KEY(source, day)
     );
+    CREATE TABLE IF NOT EXISTS item_sales(
+        day TEXT NOT NULL,
+        source TEXT NOT NULL,
+        item TEXT NOT NULL,
+        qty REAL DEFAULT 0,
+        sales REAL DEFAULT 0,
+        updated INTEGER DEFAULT 0,
+        PRIMARY KEY(day, source, item)
+    );
     CREATE TABLE IF NOT EXISTS finance_expenses(
         category TEXT NOT NULL,
         day TEXT NOT NULL,
@@ -535,7 +544,7 @@ def _public_gate():
         return
     p = request.path
     if (p == "/owner/login" or p.startswith("/static/")
-            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill")):
+            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest")):
         # These carry their own token password (checked in the route), so the
         # live-sales watcher can post over the public URL without a cookie.
         return
@@ -840,6 +849,89 @@ def api_sales_ingest():
                 (src, day, gross, net, orders, int(time.time()), final))
     con.commit()
     return jsonify({"ok": True})
+
+@app.route("/api/items/ingest", methods=["POST"])
+def api_items_ingest():
+    """Item mix for one day+channel (token-authed). Body: {token, day, source,
+    items:[{name, qty, sales}]}. Replaces that day+source's item rows."""
+    con = db()
+    d = request.get_json(force=True, silent=True) or {}
+    token = get_setting(con, "sales_token", "")
+    if not token or str(d.get("token", "")) != token:
+        return jsonify({"ok": False, "error": "bad token"}), 403
+    src = str(d.get("source", "")).lower().strip()
+    if src not in SALES_SOURCES:
+        return jsonify({"ok": False, "error": "unknown source"}), 400
+    day = str(d.get("day", "")).strip() or _today_key()
+    items = d.get("items") or []
+    if not isinstance(items, list):
+        return jsonify({"ok": False, "error": "items must be a list"}), 400
+
+    def num(x):
+        try:
+            return float(str(x).replace(",", "").replace("$", "").strip() or 0)
+        except Exception:
+            return 0.0
+    now = int(time.time())
+    con.execute("DELETE FROM item_sales WHERE day=? AND source=?", (day, src))
+    n = 0
+    for it in items:
+        name = str(it.get("name", "")).strip()
+        if not name:
+            continue
+        qty = num(it.get("qty"))
+        sales = num(it.get("sales"))
+        con.execute("INSERT OR REPLACE INTO item_sales(day,source,item,qty,sales,updated) VALUES(?,?,?,?,?,?)",
+                    (day, src, name[:120], qty, sales, now))
+        n += 1
+    con.commit()
+    return jsonify({"ok": True, "items": n})
+
+def _norm_item(name):
+    """Normalize an item name so the same dish lines up across channels."""
+    s = (name or "").lower()
+    for ch in "()[]":
+        s = s.replace(ch, " ")
+    s = s.replace("&", "and")
+    out = []
+    for w in s.split():
+        if w in ("the", "a", "w/", "with", "platter", "small", "reg", "regular"):
+            continue
+        out.append(w)
+    return " ".join(out).strip() or (name or "").strip().lower()
+
+@app.route("/api/items/summary")
+def api_items_summary():
+    require_owner()
+    con = db()
+    period = (request.args.get("period") or "today").strip()
+    today = datetime.now(TZ()).date()
+    if period == "week":
+        start = (today - timedelta(days=today.weekday())).isoformat()
+    elif period == "month":
+        start = today.replace(day=1).isoformat()
+    else:
+        start = today.isoformat()
+    end = today.isoformat()
+    rows = con.execute("SELECT source,item,qty,sales FROM item_sales WHERE day>=? AND day<=?",
+                       (start, end)).fetchall()
+    agg = {}
+    for r in rows:
+        key = _norm_item(r["item"])
+        a = agg.setdefault(key, {"item": r["item"], "qty": 0.0, "sales": 0.0, "by": {}})
+        a["qty"] += r["qty"] or 0
+        a["sales"] += r["sales"] or 0
+        a["by"][r["source"]] = a["by"].get(r["source"], 0.0) + (r["qty"] or 0)
+        # prefer a cleaner display name (shortest, title-ish)
+        if len(r["item"]) < len(a["item"]):
+            a["item"] = r["item"]
+    items = sorted(agg.values(), key=lambda x: x["qty"], reverse=True)
+    for it in items:
+        it["qty"] = round(it["qty"], 1)
+        it["sales"] = round(it["sales"], 2)
+        it["by"] = {k: round(v, 1) for k, v in it["by"].items()}
+    have = sorted(set(r["source"] for r in rows))
+    return jsonify({"period": period, "start": start, "end": end, "items": items, "sources": have})
 
 @app.route("/api/sales/backfill", methods=["POST"])
 def api_sales_backfill():
