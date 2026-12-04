@@ -39,21 +39,36 @@
   function salesCard(s){
     if(!s || !s.enabled) return '';
     var any = (s.channels||[]).some(function(c){return c.net!=null;});
-    var h='<div class="card" onclick="location.href=\'/sales\'" style="cursor:pointer"><h2><span class="live"></span>Today’s sales'+(any?' · '+money0(s.total_net):'')+'<span style="float:right;color:#b06d10;font-weight:700">All ›</span></h2>';
+    var COL={pos:"#e0a33a",doordash:"#e24536",ubereats:"#3fbf6f",grubhub:"#f0632f"};
+    var h='<div class="card" onclick="location.href=\'/sales\'" style="cursor:pointer">'+
+      '<h2><span class="live"></span>Today’s sales<span style="float:right;color:#b06d10;font-weight:700">All ›</span></h2>';
     if(!any){
       h+='<div class="empty">Live feed isn’t connected yet. Keep your POS + DoorDash + Uber Eats + Grubhub dashboards open on the laptop and run the one-time feeder setup.</div></div>';
       return h;
     }
+    // hero total
+    h+='<div style="margin:2px 0 13px"><div style="font:800 34px/1 system-ui,-apple-system,sans-serif;color:#58c27d;letter-spacing:-.01em">'+money(s.total_net)+'</div>'+
+       '<div style="font-size:12px;color:#8a8072;margin-top:5px">net today · '+money0(s.total_gross||0)+' gross'+
+       (s.total_orders?(' · '+s.total_orders+(s.total_orders==1?' order':' orders')):'')+'</div></div>';
+    // channel mix bar
+    var tot=0; (s.channels||[]).forEach(function(c){ if(c.net>0) tot+=c.net; }); tot=tot||1;
+    var bar='<div style="display:flex;height:7px;border-radius:999px;overflow:hidden;margin-bottom:14px;background:#241f18">';
+    (s.channels||[]).forEach(function(c){ if(c.net>0) bar+='<div style="width:'+(c.net/tot*100)+'%;background:'+(COL[c.source]||"#888")+'"></div>'; });
+    h+=bar+'</div>';
+    // channel rows
     (s.channels||[]).forEach(function(c){
       var val = c.net!=null ? money(c.net) : '<span style="color:#8a8072">—</span>';
-      var sub = c.net!=null ? ('updated '+ago(c.updated)+(c.orders?(' · '+c.orders+' orders'):'')) : 'waiting…';
-      h+='<div class="row"><div class="nm">'+esc(c.label)+'</div>'+
-         '<div class="meta"><b style="color:#f4efe7">'+val+'</b><br><span style="font-size:11px">'+sub+'</span></div></div>';
+      var parts=[];
+      if(c.net!=null){
+        if(c.gross && Math.round(c.gross)!=Math.round(c.net)) parts.push(money0(c.gross)+' gross');
+        if(c.orders) parts.push(c.orders+(c.orders==1?' order':' orders'));
+        parts.push(ago(c.updated));
+      } else parts.push('waiting…');
+      h+='<div class="row">'+
+         '<div class="nm" style="display:flex;align-items:center;gap:9px"><span style="width:9px;height:9px;border-radius:50%;background:'+(COL[c.source]||"#888")+';flex:none"></span>'+esc(c.label)+'</div>'+
+         '<div class="meta"><b style="color:#f4efe7;font-size:16px">'+val+'</b><br><span style="font-size:11px;color:#8a8072">'+parts.join(' · ')+'</span></div></div>';
     });
-    h+='<div class="row" style="border-top:1px solid #2a241d;margin-top:4px;padding-top:10px">'+
-       '<div class="nm"><b>Total net today</b></div>'+
-       '<div class="meta"><b style="color:#58c27d;font-size:18px">'+money(s.total_net)+'</b>'+
-       (s.total_gross?('<br><span style="font-size:11px">on '+money0(s.total_gross)+' gross</span>'):'')+'</div></div></div>';
+    h+='</div>';
     return h;
   }
 
