@@ -838,15 +838,24 @@ def api_sales_ingest():
         orders = 0
     if net == 0 and gross:
         net = gross
-    final = 1 if d.get("final") else 0
-    con.execute("""INSERT INTO sales_live(source,day,gross,net,orders,updated,final) VALUES(?,?,?,?,?,?,?)
-                   ON CONFLICT(source,day) DO UPDATE SET
-                     gross=CASE WHEN excluded.final=1 OR sales_live.final=0 THEN excluded.gross ELSE sales_live.gross END,
-                     net=CASE WHEN excluded.final=1 OR sales_live.final=0 THEN excluded.net ELSE sales_live.net END,
-                     orders=CASE WHEN excluded.final=1 OR sales_live.final=0 THEN excluded.orders ELSE sales_live.orders END,
-                     updated=excluded.updated,
-                     final=CASE WHEN excluded.final=1 THEN 1 ELSE sales_live.final END""",
-                (src, day, gross, net, orders, int(time.time()), final))
+    now = int(time.time())
+    if day == _today_key():
+        # Today is always live — the feed is authoritative, never locked.
+        con.execute("""INSERT INTO sales_live(source,day,gross,net,orders,updated,final) VALUES(?,?,?,?,?,?,0)
+                       ON CONFLICT(source,day) DO UPDATE SET
+                         gross=excluded.gross, net=excluded.net, orders=excluded.orders,
+                         updated=excluded.updated, final=0""",
+                    (src, day, gross, net, orders, now))
+    else:
+        final = 1 if d.get("final") else 0
+        con.execute("""INSERT INTO sales_live(source,day,gross,net,orders,updated,final) VALUES(?,?,?,?,?,?,?)
+                       ON CONFLICT(source,day) DO UPDATE SET
+                         gross=CASE WHEN excluded.final=1 OR sales_live.final=0 THEN excluded.gross ELSE sales_live.gross END,
+                         net=CASE WHEN excluded.final=1 OR sales_live.final=0 THEN excluded.net ELSE sales_live.net END,
+                         orders=CASE WHEN excluded.final=1 OR sales_live.final=0 THEN excluded.orders ELSE sales_live.orders END,
+                         updated=excluded.updated,
+                         final=CASE WHEN excluded.final=1 THEN 1 ELSE sales_live.final END""",
+                    (src, day, gross, net, orders, now, final))
     con.commit()
     return jsonify({"ok": True})
 
@@ -972,6 +981,8 @@ def api_sales_backfill():
         except Exception:
             orders = 0
         final = 0 if it.get("final") == 0 or str(it.get("final")) == "0" else 1
+        if day == _today_key():
+            final = 0           # never lock today — the live feed owns it
         con.execute("""INSERT INTO sales_live(source,day,gross,net,orders,updated,final) VALUES(?,?,?,?,?,?,?)
                        ON CONFLICT(source,day) DO UPDATE SET
                          gross=CASE WHEN excluded.final=1 OR sales_live.final=0 THEN excluded.gross ELSE sales_live.gross END,

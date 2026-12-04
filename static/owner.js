@@ -56,17 +56,21 @@
     (s.channels||[]).forEach(function(c){ if(c.net>0) bar+='<div style="width:'+(c.net/tot*100)+'%;background:'+(COL[c.source]||"#888")+'"></div>'; });
     h+=bar+'</div>';
     // channel rows
-    (s.channels||[]).forEach(function(c){
+    var rows=(s.channels||[]);
+    rows.forEach(function(c,i){
       var val = c.net!=null ? money(c.net) : '<span style="color:#8a8072">—</span>';
-      var parts=[];
+      var tail;
       if(c.net!=null){
+        var parts=[];
         if(c.gross && Math.round(c.gross)!=Math.round(c.net)) parts.push(money0(c.gross)+' gross');
         if(c.orders) parts.push(c.orders+(c.orders==1?' order':' orders'));
-        parts.push(ago(c.updated));
-      } else parts.push('waiting…');
-      h+='<div class="row">'+
-         '<div class="nm" style="display:flex;align-items:center;gap:9px"><span style="width:9px;height:9px;border-radius:50%;background:'+(COL[c.source]||"#888")+';flex:none"></span>'+esc(c.label)+'</div>'+
-         '<div class="meta"><b style="color:#f4efe7;font-size:16px">'+val+'</b><br><span style="font-size:11px;color:#8a8072">'+parts.join(' · ')+'</span></div></div>';
+        tail = parts.length ? (parts.join(' · ')+' · '+ago(c.updated)) : ('updated '+ago(c.updated));
+      } else tail='waiting…';
+      var bb = i<rows.length-1 ? 'border-bottom:1px solid #241f18;' : '';
+      h+='<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;'+bb+'">'+
+         '<div style="display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px"><span style="width:9px;height:9px;border-radius:50%;background:'+(COL[c.source]||"#888")+';flex:none"></span>'+esc(c.label)+'</div>'+
+         '<div style="text-align:right"><div style="color:#f4efe7;font-weight:700;font-size:15.5px;font-variant-numeric:tabular-nums">'+val+'</div>'+
+         '<div style="font-size:11px;color:#8a8072;margin-top:1px">'+tail+'</div></div></div>';
     });
     h+='</div>';
     return h;
