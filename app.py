@@ -1856,6 +1856,28 @@ def admin_send_test():
         ok, msg = send_weekly_email(con, this_week_key(), test=True)
     return jsonify({"ok": ok, "msg": msg})
 
+@app.route("/api/admin/run_report", methods=["POST"])
+def admin_run_report():
+    """Send a real (non-test) report on demand for the most recently completed
+    week — the same report the Monday scheduler sends. Marks it sent so the
+    scheduler won't duplicate it."""
+    require_admin()
+    con = db()
+    kind = (request.get_json(force=True, silent=True) or {}).get("kind", "hours")
+    if kind == "sales":
+        today = datetime.now(TZ()).date()
+        mon = today - timedelta(days=today.weekday() + 7)
+        ok, msg = send_weekly_sales_email(con, mon)
+        if ok:
+            set_setting(con, "last_weekly_sales_report", mon.isoformat()); con.commit()
+        return jsonify({"ok": ok, "msg": msg, "range": mon.isoformat()})
+    # hours (default)
+    last_wk = shift_add_days(this_week_key(), -7)
+    ok, msg = send_weekly_email(con, last_wk)
+    if ok:
+        set_setting(con, "last_report_week", last_wk); con.commit()
+    return jsonify({"ok": ok, "msg": msg, "week": last_wk})
+
 @app.route("/api/admin/backup", methods=["POST"])
 def admin_backup():
     require_admin()
@@ -3261,6 +3283,24 @@ def _due(now_min, sched_min, window=180):
     """True inside a catch-up window starting at the scheduled time (handles a late wake)."""
     return sched_min <= now_min < sched_min + window
 
+def _daily_reached(now_min, sched_min):
+    """True any time at/after the scheduled minute today — so a daily report still
+    goes out even if the tablet only woke up hours later. The per-day 'already sent'
+    guard prevents duplicates."""
+    return now_min >= sched_min
+
+def _weekly_reached(now, sched_day, sched_min):
+    """True from the scheduled time on the scheduled weekday, and on every later day
+    of that week — so a weekly report that missed its morning window still sends the
+    moment the tablet is next on. The 'already sent this week' guard prevents repeats."""
+    wd = now.weekday()
+    now_min = now.hour * 60 + now.minute
+    if wd < sched_day:
+        return False
+    if wd == sched_day:
+        return now_min >= sched_min
+    return True  # later in the same week — catch up
+
 def scheduler_loop():
     """Checks every 30s: nightly maintenance, daily digest, owner weekly, employee weekly."""
     while True:
@@ -3285,29 +3325,32 @@ def scheduler_loop():
 
             # Lock completed days so history stays accurate, then send the sales digest.
             finalize_past_days(con)
-            if get_setting(con, "daily_sales_report") == "1" and _due(now_min, gi("daily_sales_hour", 8) * 60 + gi("daily_sales_min", 10)):
+            if get_setting(con, "daily_sales_report") == "1" and _daily_reached(now_min, gi("daily_sales_hour", 8) * 60 + gi("daily_sales_min", 10)):
                 yday = (now.date() - timedelta(days=1))
                 if get_setting(con, "last_daily_sales_report") != yday.isoformat():
                     ok, _ = send_daily_sales_email(con, yday)
                     if ok:
                         set_setting(con, "last_daily_sales_report", yday.isoformat()); con.commit()
 
-            if now.weekday() == gi("report_day", 0) and _due(now_min, gi("report_hour", 7) * 60 + gi("report_min", 50)):
+            # Weekly hours — fire once the scheduled Monday time passes, and keep
+            # retrying all week until it actually goes out (survives a tablet that
+            # was asleep/off during the morning window).
+            if _weekly_reached(now, gi("report_day", 0), gi("report_hour", 7) * 60 + gi("report_min", 50)):
                 last_wk = shift_add_days(this_week_key(), -7)
                 if get_setting(con, "last_report_week") != last_wk:
                     ok, _ = send_weekly_email(con, last_wk)
                     if ok:
                         set_setting(con, "last_report_week", last_wk); con.commit()
 
-            # Weekly sales recap (Mon–Sun), default Monday morning.
-            if get_setting(con, "weekly_sales_report") == "1" and now.weekday() == gi("weekly_sales_day", 0) and _due(now_min, gi("weekly_sales_hour", 8) * 60 + gi("weekly_sales_min", 30)):
+            # Weekly sales recap (Mon–Sun), self-healing the same way.
+            if get_setting(con, "weekly_sales_report") == "1" and _weekly_reached(now, gi("weekly_sales_day", 0), gi("weekly_sales_hour", 8) * 60 + gi("weekly_sales_min", 30)):
                 last_mon = now.date() - timedelta(days=now.weekday() + 7)
                 if get_setting(con, "last_weekly_sales_report") != last_mon.isoformat():
                     ok, _ = send_weekly_sales_email(con, last_mon)
                     if ok:
                         set_setting(con, "last_weekly_sales_report", last_mon.isoformat()); con.commit()
 
-            if get_setting(con, "employee_reports") == "1" and now.weekday() == gi("payroll_day", 2) and _due(now_min, gi("payroll_hour", 8) * 60 + gi("payroll_min", 5)):
+            if get_setting(con, "employee_reports") == "1" and _weekly_reached(now, gi("payroll_day", 2), gi("payroll_hour", 8) * 60 + gi("payroll_min", 5)):
                 last_wk = shift_add_days(this_week_key(), -7)
                 if get_setting(con, "last_payroll_week") != last_wk:
                     ok, _ = send_employee_weekly(con, last_wk)

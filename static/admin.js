@@ -335,6 +335,8 @@
     const DAYS=[["0","Monday"],["1","Tuesday"],["2","Wednesday"],["3","Thursday"],["4","Friday"],["5","Saturday"],["6","Sunday"]];
     const testBtn=(label,kind)=>{const t=el("button","btn sm",label);t.onclick=async()=>{t.disabled=true;const o=t.textContent;t.textContent="Sending…";
       const r=await api("/api/admin/send_test",{method:"POST",body:JSON.stringify({kind})});toast(r.msg||(r.ok?"Sent":"Failed"));t.disabled=false;t.textContent=o;};return t;};
+    const runBtn=(label,kind)=>{const t=el("button","btn sm",label);t.onclick=async()=>{t.disabled=true;const o=t.textContent;t.textContent="Sending…";
+      const r=await api("/api/admin/run_report",{method:"POST",body:JSON.stringify({kind})});toast(r.ok?"Sent — check your inbox":("Failed: "+(r.msg||"error")));t.disabled=false;t.textContent=o;};return t;};
     const timeRow=(dayS,hrS,mnS,withDay)=>{const g=el("div");g.style.display="grid";g.style.gridTemplateColumns=withDay?"1.2fr .6fr .6fr":"1fr 1fr";g.style.gap="10px";
       if(withDay)g.appendChild(field("Day",dayS));g.appendChild(field("Hour (0–23)",hrS));g.appendChild(field("Min",mnS));return g;};
     const chk=(labelTxt,on)=>{const l=el("label");l.style.display="flex";l.style.gap="8px";l.style.alignItems="center";l.style.fontSize="13px";l.style.cursor="pointer";l.style.marginBottom="12px";const c=el("input");c.type="checkbox";c.checked=on;c.style.width="auto";l.appendChild(c);l.appendChild(document.createTextNode(labelTxt));l._c=c;return l;};
@@ -387,7 +389,8 @@
     cw.appendChild(timeRow(wDay,wHr,wMn,true));
     const cwRow=el("div");cwRow.style.display="flex";cwRow.style.gap="8px";cwRow.style.flexWrap="wrap";cwRow.style.marginTop="4px";
     cwRow.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({report_day:wDay.value,report_hour:wHr.value,report_min:wMn.value})});toast("Saved");}));
-    cwRow.appendChild(testBtn("Send test weekly","weekly"));
+    cwRow.appendChild(runBtn("Email last week now","hours"));
+    cwRow.appendChild(testBtn("Test (this week)","weekly"));
     cw.appendChild(cwRow);b.appendChild(cw);
 
     const ce=card("Employee weekly pay stubs","On payroll day each employee who has an email gets their own hours & gross pay for the week that ended Sunday. Default: Wednesday.");
@@ -422,7 +425,8 @@
     csw.appendChild(timeRow(swDay,swHr,swMn,true));
     const cswRow=el("div");cswRow.style.display="flex";cswRow.style.gap="8px";cswRow.style.flexWrap="wrap";cswRow.style.marginTop="4px";
     cswRow.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({weekly_sales_report:swEnable._c.checked?"1":"0",weekly_sales_day:swDay.value,weekly_sales_hour:swHr.value,weekly_sales_min:swMn.value})});toast("Saved");}));
-    cswRow.appendChild(testBtn("Send test weekly sales","sales_weekly"));
+    cswRow.appendChild(runBtn("Email last week now","sales"));
+    cswRow.appendChild(testBtn("Test (this week)","sales_weekly"));
     csw.appendChild(cswRow);b.appendChild(csw);
 
     const cpr=card("Payroll & rounding","Your payroll workbook attaches to the Monday email. Rounding applies ONLY to the emailed reports and payroll — the app always shows actual clock times.");
