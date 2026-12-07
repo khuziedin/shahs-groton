@@ -89,9 +89,24 @@
   .nav .rng .r1{font:800 17px "Bricolage Grotesque",system-ui,sans-serif;letter-spacing:-.01em}
   .nav .rng .r2{font-size:11.5px;color:#9a8f80;margin-top:1px}
   .chart{width:100%;display:block}
-  .clegend{display:flex;gap:14px;justify-content:center;margin-top:8px;font-size:11.5px;color:#9a8f80}
-  .clegend span{display:inline-flex;align-items:center;gap:5px}
-  .clegend i{width:10px;height:10px;border-radius:3px;display:inline-block}
+  .clegend{display:flex;gap:16px;justify-content:center;margin-top:8px;font-size:11.5px;color:#9a8f80}
+  .clegend span{display:inline-flex;align-items:center;gap:6px}
+  .clegend i{width:14px;height:3px;border-radius:2px;display:inline-block}
+  .clegend i.dash{background:transparent !important;border-top:2px dashed #7d7260;height:0;width:16px}
+  /* comparison tiles */
+  .cmp{display:flex;gap:8px;margin-bottom:10px}
+  .cmpc{flex:1;background:#1c1811;border:1px solid #2a241d;border-radius:14px;padding:12px 11px;text-align:left}
+  .cmpc .cl{font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;color:#9a8f80;font-weight:700}
+  .cmpc .cvv{font-size:19px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:5px;font-family:"Bricolage Grotesque",system-ui,sans-serif}
+  .cmpc .cb{font-size:11px;color:#8a8072;margin-top:2px}
+  .cmpc .cdl{font-size:12px;font-weight:800;margin-top:4px}
+  /* ranked (busiest) */
+  .rk{display:flex;align-items:center;gap:10px;margin:9px 0}
+  .rk .rkn{width:34px;font-size:12.5px;color:#d7cdbd;font-weight:650;flex:none}
+  .rk .rkt{flex:1;height:14px;border-radius:999px;background:#241f18;overflow:hidden}
+  .rk .rkf{height:100%;border-radius:999px;background:#e0a33a}
+  .rk .rkv{width:78px;text-align:right;font-size:12.5px;font-variant-numeric:tabular-nums;color:#e7ddcd;flex:none}
+  .rk.hot .rkf{background:#f4c66a}
   .wkrow{display:flex;align-items:center;gap:11px;padding:13px 4px;border-bottom:1px solid #241f18;cursor:pointer}
   .wkrow:last-child{border-bottom:0}
   .wkrow:active{background:#201b14}
@@ -130,7 +145,7 @@
 <body>
 <header class="top">
   <div class="ttl">Sales</div>
-  <div class="sub">Live totals &amp; day-by-day history</div>
+  <div class="sub">Daily, weekly &amp; monthly sales</div>
   <div class="tabs" id="tabs">
     <button data-p="sales" class="on">Sales</button>
     <button data-p="items">Items</button>

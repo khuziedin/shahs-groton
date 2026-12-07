@@ -1601,8 +1601,26 @@ def generate_payroll_xlsx(con, wk):
         return None
     setup = _sheet("Setup"); tt = _sheet("Time Tracker")
     emps = con.execute("SELECT * FROM employees WHERE active=1 ORDER BY sort_order,name").fetchall()
-    checks = [e for e in emps if (e["pay_type"] or "check") != "cash"][:10]
-    cashes = [e for e in emps if (e["pay_type"] or "check") == "cash"][:10]
+    checks_all = [e for e in emps if (e["pay_type"] or "check") != "cash"]
+    cashes_all = [e for e in emps if (e["pay_type"] or "check") == "cash"]
+    checks = checks_all[:10]
+    cashes = cashes_all[:10]
+
+    # Clear every name/rate/time slot first so a removed employee never lingers in
+    # a lower row and a newly-added one always lands in the next open slot. Only the
+    # input cells are touched — the template's formula columns are left intact.
+    IN_OUT_COLS = [c for d in range(7) for c in (4 + 3 * d, 5 + 3 * d)]  # clock-in/out per day
+    for i in range(10):  # check block: Setup rows 8-17, Time Tracker rows 7-16
+        setup.cell(row=8 + i, column=2, value=None)
+        setup.cell(row=8 + i, column=3, value=None)
+        setup.cell(row=8 + i, column=4, value=None)
+        for c in IN_OUT_COLS:
+            tt.cell(row=7 + i, column=c, value=None)
+    for j in range(10):  # cash block: Setup rows 21-30, Time Tracker rows 19-28
+        setup.cell(row=21 + j, column=2, value=None)
+        setup.cell(row=21 + j, column=3, value=None)
+        for c in IN_OUT_COLS:
+            tt.cell(row=19 + j, column=c, value=None)
 
     def day_times(eid):
         ps = con.execute("SELECT * FROM punches WHERE emp_id=? AND clock_in>=? AND clock_in<? ORDER BY clock_in",
@@ -1637,6 +1655,14 @@ def generate_payroll_xlsx(con, wk):
         fill_times(19 + j, day_times(e["id"]))
 
     bio = io.BytesIO(); wb.save(bio); return bio.getvalue()
+
+
+def payroll_overflow(con):
+    """How many active employees won't fit the workbook's 10-per-block layout."""
+    emps = con.execute("SELECT pay_type FROM employees WHERE active=1").fetchall()
+    nc = sum(1 for e in emps if (e["pay_type"] or "check") != "cash")
+    ncash = sum(1 for e in emps if (e["pay_type"] or "check") == "cash")
+    return max(0, nc - 10), max(0, ncash - 10)
 
 
 @app.route("/api/admin/payroll.xlsx")
@@ -2748,6 +2774,15 @@ def send_weekly_email(con, wk, test=False):
             audit(con, "system", "gusto_csv_error", str(ex)[:140]); con.commit()
     if get_setting(con, "attach_payroll", "1") == "1":
         try:
+            over_c, over_cash = payroll_overflow(con)
+            if over_c or over_cash:
+                bits = []
+                if over_c: bits.append(f"{over_c} check-pay")
+                if over_cash: bits.append(f"{over_cash} cash-pay")
+                inner.append('<div style="background:#fdecea;border:1px solid #e2a19a;padding:8px 12px;border-radius:6px;'
+                             f'font:13px Arial;margin-bottom:12px">⚠ Your payroll workbook holds 10 employees per pay type. '
+                             f'{" and ".join(bits)} employee(s) did not fit and are not in the attached file — '
+                             'they are still in the hours table above. Tell me and I\'ll widen the workbook.</div>')
             attachments.append((f"payroll_{wk}.xlsx", generate_payroll_xlsx(con, wk)))
             gusto_url = get_setting(con, "gusto_url", "https://app.gusto.com/payrolls")
             gusto_link = (f'<div style="margin-top:6px"><a href="{gusto_url}" '
@@ -2872,17 +2907,21 @@ def send_daily_sales_email(con, day, test=False):
     aov = (gross / orders) if orders else 0.0
 
     # Comparisons
+    import calendar as _cal
     prev_wk = (day - timedelta(days=7))
-    lw = _sales_totals(con, prev_wk.isoformat())
-    # trailing 4 same-weekdays average (excluding this day)
-    sw_nets = [_sales_totals(con, (day - timedelta(days=7 * k)).isoformat())["net"] for k in range(1, 5)]
-    sw_nets = [x for x in sw_nets if x > 0]
-    avg4 = (sum(sw_nets) / len(sw_nets)) if sw_nets else 0.0
+    lw = _sales_totals(con, prev_wk.isoformat())              # same weekday last week
     # week-to-date (Monday..day) vs previous week same span
     mon = day - timedelta(days=(day.weekday()))
     wtd = _sales_range_net(con, mon.isoformat(), dk)
     pmon = mon - timedelta(days=7)
     pwtd = _sales_range_net(con, pmon.isoformat(), (day - timedelta(days=7)).isoformat())
+    # month-to-date vs last month same span
+    m1 = day.replace(day=1)
+    mtd = _sales_range_net(con, m1.isoformat(), dk)
+    lm1 = (m1 - timedelta(days=1)).replace(day=1)
+    lm_last = _cal.monthrange(lm1.year, lm1.month)[1]
+    lm_same = lm1.replace(day=min(day.day, lm_last))
+    lmtd = _sales_range_net(con, lm1.isoformat(), lm_same.isoformat())
 
     COLORS = {"pos": "#d98e2b", "doordash": "#e24536", "ubereats": "#2fa968", "grubhub": "#e8622a"}
 
@@ -2899,8 +2938,8 @@ def send_daily_sales_email(con, day, test=False):
         # Comparison row
         cmp_row = ('<table width="100%" style="border-collapse:separate;border-spacing:8px 0;margin:14px 0"><tr>'
                    + _cmp_cell(net, lw["net"], f'vs last {day.strftime("%A")}')
-                   + _cmp_cell(net, avg4, "vs 4-wk avg")
-                   + _cmp_cell(wtd, pwtd, "week so far")
+                   + _cmp_cell(wtd, pwtd, "week to date")
+                   + _cmp_cell(mtd, lmtd, "month to date")
                    + '</tr></table>')
 
         # Channel table with mix bar
@@ -2940,8 +2979,9 @@ def send_daily_sales_email(con, day, test=False):
                    'Each channel reports its own daily total; today locks to final once the day closes.</div>')
         txt = ([f'Sales report — {label}', "",
                 f'Net ${net:,.2f} | Gross ${gross:,.2f} | {orders} orders | ${aov:,.2f} avg',
-                f'vs last {day.strftime("%A")}: ${lw["net"]:,.2f}   4-wk avg: ${avg4:,.2f}',
-                f'Week so far ${wtd:,.2f} (last week ${pwtd:,.2f})', "", "By channel:"]
+                f'vs last {day.strftime("%A")}: ${lw["net"]:,.2f}',
+                f'Week to date ${wtd:,.2f} (last week ${pwtd:,.2f})',
+                f'Month to date ${mtd:,.2f} (last month ${lmtd:,.2f})', "", "By channel:"]
                + [f'  {r["label"][:12]:<12} net ${r["net"]:>9,.2f}  gross ${r["gross"]:>9,.2f}  {r["orders"]} ord'
                   for r in rows if r["has"]])
     else:
