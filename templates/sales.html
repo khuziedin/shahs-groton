@@ -78,6 +78,31 @@
   .dtot .tv{text-align:right}
   .dtot .tvn{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums}
   .dtot .tvc{font-size:11.5px;font-weight:700;margin-top:2px}
+  /* period navigator */
+  .modeseg{display:flex;gap:4px;background:#1c1811;border:1px solid #2a241d;border-radius:12px;padding:4px;margin-bottom:10px}
+  .modeseg button{flex:1;border:0;background:transparent;color:#9a8f80;font:700 13px "IBM Plex Sans",sans-serif;padding:9px;border-radius:9px;cursor:pointer}
+  .modeseg button.on{background:#2a241d;color:#f4efe7}
+  .nav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+  .nav button{width:42px;height:42px;flex:none;border:1px solid #2a241d;background:#1c1811;color:#e7ddcd;border-radius:12px;font-size:18px;cursor:pointer}
+  .nav button:disabled{opacity:.3;cursor:default}
+  .nav .rng{flex:1;text-align:center}
+  .nav .rng .r1{font:800 17px "Bricolage Grotesque",system-ui,sans-serif;letter-spacing:-.01em}
+  .nav .rng .r2{font-size:11.5px;color:#9a8f80;margin-top:1px}
+  .chart{width:100%;display:block}
+  .clegend{display:flex;gap:14px;justify-content:center;margin-top:8px;font-size:11.5px;color:#9a8f80}
+  .clegend span{display:inline-flex;align-items:center;gap:5px}
+  .clegend i{width:10px;height:10px;border-radius:3px;display:inline-block}
+  .wkrow{display:flex;align-items:center;gap:11px;padding:13px 4px;border-bottom:1px solid #241f18;cursor:pointer}
+  .wkrow:last-child{border-bottom:0}
+  .wkrow:active{background:#201b14}
+  .wkinfo{flex:1;min-width:0}
+  .wkname{font-size:14.5px;font-weight:700;color:#f4efe7}
+  .wkmeta{font-size:11.5px;color:#8a8072;margin-top:2px}
+  .wkbar{height:6px;border-radius:999px;background:#241f18;overflow:hidden;margin-top:6px;max-width:200px}
+  .wkbarf{height:100%;border-radius:999px;background:#e0a33a}
+  .wkvals{text-align:right;white-space:nowrap}
+  .wkvals b{font-size:15.5px;font-variant-numeric:tabular-nums}
+  .wkvals .wkchev{color:#8a8072;font-size:12px;margin-left:7px}
   .empty,.loading{color:#9a8f80;text-align:center;padding:50px 16px;line-height:1.6}
   .note{color:#8a8072;font-size:12px;text-align:center;line-height:1.5;padding:4px 10px 0}
   .btn{display:block;width:100%;border:0;background:#2a241d;color:#e7ddcd;font:700 13.5px "IBM Plex Sans",sans-serif;padding:12px;border-radius:12px;cursor:pointer;margin-top:4px}

@@ -81,6 +81,8 @@ DEFAULT_SETTINGS = {
     "last_daily_report": "",
     "daily_sales_report": "1", "daily_sales_hour": "8", "daily_sales_min": "10",
     "last_daily_sales_report": "", "sales_report_cc": "",
+    "weekly_sales_report": "1", "weekly_sales_day": "0", "weekly_sales_hour": "8", "weekly_sales_min": "30",
+    "last_weekly_sales_report": "",
     "employee_reports": "1", "payroll_day": "2", "payroll_hour": "8", "payroll_min": "5",
     "last_payroll_week": "",
     "inv_password": "1234",
@@ -1004,6 +1006,13 @@ def api_sales_report_test():
         d = datetime.strptime(day, "%Y-%m-%d").date() if day else (datetime.now(TZ()).date() - timedelta(days=1))
     except Exception:
         d = datetime.now(TZ()).date() - timedelta(days=1)
+    kind = (request.args.get("kind") or "daily").strip()
+    if kind == "weekly":
+        # Monday of the most recently completed week.
+        today = datetime.now(TZ()).date()
+        mon = today - timedelta(days=today.weekday() + 7)
+        ok, msg = send_weekly_sales_email(con, mon, test=True)
+        return jsonify({"ok": ok, "msg": msg, "week": mon.isoformat()})
     ok, msg = send_daily_sales_email(con, d, test=True)
     return jsonify({"ok": ok, "msg": msg, "day": d.isoformat()})
 
@@ -1074,6 +1083,79 @@ def api_sales_history():
                     "orders": d["orders"], "updated": d["updated"],
                     "is_today": d["day"] == today, "final": bool(d["final"]), "channels": chans})
     return jsonify({"today": today, "days": out})
+
+@app.route("/api/sales/range")
+def api_sales_range():
+    """Per-day, per-channel sales for an arbitrary [start,end] inclusive window.
+    Feeds the Sales page week/month views. Also returns the previous equal-length
+    window so the client can show comparisons without a second call."""
+    require_owner()
+    con = db()
+    today = _today_key()
+    try:
+        start = request.args.get("start")
+        end = request.args.get("end")
+        datetime.strptime(start, "%Y-%m-%d"); datetime.strptime(end, "%Y-%m-%d")
+    except Exception:
+        return jsonify({"error": "bad dates"}), 400
+    if end < start:
+        start, end = end, start
+
+    def span(d1, d2):
+        rows = con.execute("""SELECT day, source, gross, net, orders, updated, final
+                              FROM sales_live WHERE day>=? AND day<=?""", (d1, d2)).fetchall()
+        byday = {}
+        for r in rows:
+            d = byday.setdefault(r["day"], {})
+            d[r["source"]] = {"net": r["net"] or 0.0, "gross": r["gross"] or 0.0,
+                              "orders": r["orders"] or 0, "final": bool(r["final"]),
+                              "updated": r["updated"] or 0}
+        # emit every calendar day in the window (even empty ones) in order
+        out = []
+        cur = datetime.strptime(d1, "%Y-%m-%d").date()
+        last = datetime.strptime(d2, "%Y-%m-%d").date()
+        ch_tot = {s: {"net": 0.0, "gross": 0.0, "orders": 0} for s in SALES_SOURCES}
+        tn = tg = 0.0; to = 0; active = 0
+        while cur <= last:
+            k = cur.isoformat()
+            ch = byday.get(k, {})
+            chans = []
+            dn = dg = 0.0; do = 0; has = False
+            for s in SALES_SOURCES:
+                c = ch.get(s)
+                if c:
+                    has = True
+                    ch_tot[s]["net"] += c["net"]; ch_tot[s]["gross"] += c["gross"]; ch_tot[s]["orders"] += c["orders"]
+                    dn += c["net"]; dg += c["gross"]; do += c["orders"]
+                chans.append({"source": s, "label": SALES_SOURCES[s],
+                              "net": round(c["net"], 2) if c else 0.0,
+                              "gross": round(c["gross"], 2) if c else 0.0,
+                              "orders": c["orders"] if c else 0, "has": bool(c)})
+            if has:
+                active += 1
+            out.append({"day": k, "dow": cur.weekday(), "net": round(dn, 2), "gross": round(dg, 2),
+                        "orders": do, "has": has, "is_today": k == today, "channels": chans})
+            tn += dn; tg += dg; to += do
+            cur += timedelta(days=1)
+        return {
+            "days": out,
+            "channels": [{"source": s, "label": SALES_SOURCES[s],
+                          "net": round(ch_tot[s]["net"], 2), "gross": round(ch_tot[s]["gross"], 2),
+                          "orders": ch_tot[s]["orders"]} for s in SALES_SOURCES],
+            "total": {"net": round(tn, 2), "gross": round(tg, 2), "orders": to,
+                      "active_days": active, "span_days": len(out)},
+        }
+
+    cur = span(start, end)
+    sd = datetime.strptime(start, "%Y-%m-%d").date()
+    ed = datetime.strptime(end, "%Y-%m-%d").date()
+    n = (ed - sd).days + 1
+    pstart = (sd - timedelta(days=n)).isoformat()
+    pend = (sd - timedelta(days=1)).isoformat()
+    prev = span(pstart, pend)
+    return jsonify({"today": today, "start": start, "end": end,
+                    "cur": cur, "prev": prev,
+                    "prev_start": pstart, "prev_end": pend})
 
 @app.route("/api/finance/summary")
 def api_finance_summary():
@@ -1737,6 +1819,13 @@ def admin_send_test():
     elif kind == "employee":
         prev = shift_add_days(this_week_key(), -7)
         ok, msg = send_employee_weekly(con, prev, test=True, only_to=get_setting(con, "report_email"))
+    elif kind == "sales_daily":
+        y = (datetime.now(TZ()).date() - timedelta(days=1))
+        ok, msg = send_daily_sales_email(con, y, test=True)
+    elif kind == "sales_weekly":
+        today = datetime.now(TZ()).date()
+        mon = today - timedelta(days=today.weekday() + 7)
+        ok, msg = send_weekly_sales_email(con, mon, test=True)
     else:
         ok, msg = send_weekly_email(con, this_week_key(), test=True)
     return jsonify({"ok": ok, "msg": msg})
@@ -2380,7 +2469,7 @@ def _send_brevo(con, to, subject, inner_html, text, tag="", attachments=None, cc
         "textContent": text or " ",
     }
     if cc:
-        body["cc"] = [{"email": cc}]
+        body["cc"] = [{"email": e} for e in _cc_list(to, cc)]
     if attachments:
         body["attachment"] = [{"name": fn, "content": _b64.b64encode(data).decode()} for fn, data in attachments]
     payload = json.dumps(body).encode()
@@ -2471,11 +2560,28 @@ def _send_gmail_api(con, to, subject, inner_html, text, tag="", attachments=None
         audit(con, "system", "email_error", f'gmail send: {str(ex)[:120]}'); con.commit()
         return False, f"Could not reach the Gmail API: {ex}"
 
+def _cc_list(to, cc):
+    """Clean CC into a de-duped list: accepts comma/space-separated, drops blanks
+    and anything equal to the main recipient."""
+    if not cc:
+        return []
+    parts = re.split(r"[,\s;]+", str(cc).strip())
+    seen = []
+    tol = (to or "").strip().lower()
+    for p in parts:
+        p = p.strip()
+        if not p or "@" not in p:
+            continue
+        if p.lower() == tol or p.lower() in [x.lower() for x in seen]:
+            continue
+        seen.append(p)
+    return seen
+
 def _send(con, to, subject, inner_html, text, tag="", attachments=None, cc=None):
     if not to:
         return False, "No recipient address."
-    if cc and cc.strip().lower() == (to or "").strip().lower():
-        cc = None
+    cc_arr = _cc_list(to, cc)
+    cc = ", ".join(cc_arr) if cc_arr else None
     method = get_setting(con, "email_method", "smtp")
     if method == "brevo":
         return _send_brevo(con, to, subject, inner_html, text, tag, attachments=attachments, cc=cc)
@@ -2517,7 +2623,7 @@ def _send(con, to, subject, inner_html, text, tag="", attachments=None, cc=None)
                 sv.ehlo(); sv.starttls(context=ssl.create_default_context()); sv.ehlo()
             try:
                 sv.login(user, pw)
-                sv.sendmail(user, [to] + ([cc] if cc else []), raw)
+                sv.sendmail(user, [to] + _cc_list(to, cc), raw)
             finally:
                 try: sv.quit()
                 except Exception: pass
@@ -2698,7 +2804,8 @@ def send_daily_email(con, day, test=False):
         txt = [f'Hours for {label}', "", "No punches recorded."]
     subject = f'{"[TEST] " if test else ""}Daily hours — {label}'
     return _send(con, get_setting(con, "report_email"), subject, inner, "\n".join(txt),
-                 tag=("test " if test else "")+"daily "+day.isoformat())
+                 tag=("test " if test else "")+"daily "+day.isoformat(),
+                 cc=get_setting(con, "report_cc", ""))
 
 def finalize_past_days(con):
     """Lock every day before today so historical sales never drift. The live feed
@@ -2846,10 +2953,188 @@ def send_daily_sales_email(con, day, test=False):
     if p is not None:
         arrow = f' ({"+" if p >= 0 else ""}{p:.0f}% vs last wk)'
     subject = f'{"[TEST] " if test else ""}Sales {day.strftime("%a %b %-d")} — ${net:,.0f} net{arrow}'
+    # 14-day trend sparkline (email-safe CSS bars)
+    trend = _sales_trend_bars(con, day, 14)
+    if any_data:
+        inner = inner.replace('<div style="font:700 13px Arial;color:#333;margin:6px 0 8px;text-transform:uppercase',
+            trend + '<div style="font:700 13px Arial;color:#333;margin:6px 0 8px;text-transform:uppercase', 1)
+
     to = get_setting(con, "report_email")
     cc = get_setting(con, "sales_report_cc") or None
     return _send(con, to, subject, inner, "\n".join(txt), cc=cc,
                  tag=("test " if test else "") + "daily-sales " + dk)
+
+def _sales_trend_bars(con, day, n=14):
+    """A compact vertical-bar trend of the last n days of net sales (email-safe:
+    uses a table of fixed-height cells). `day` is the most recent day shown."""
+    vals = []
+    for k in range(n - 1, -1, -1):
+        d = day - timedelta(days=k)
+        t = _sales_totals(con, d.isoformat())
+        vals.append((d, t["net"]))
+    mx = max([v for _, v in vals] + [1])
+    cells = []
+    for d, v in vals:
+        h = max(3, int(round(v / mx * 58))) if v else 3
+        is_today = (d == day)
+        col = "#d98e2b" if is_today else "#e7d2ad"
+        lbl = d.strftime("%-d")
+        dim = "#14110e" if is_today else "#b9ad99"
+        cells.append(
+            f'<td style="vertical-align:bottom;padding:0 2px;text-align:center">'
+            f'<div style="height:62px;display:flex;align-items:flex-end;justify-content:center">'
+            f'<div style="width:14px;height:{h}px;background:{col};border-radius:3px 3px 0 0"></div></div>'
+            f'<div style="font:9px Arial;color:{dim};margin-top:3px">{lbl}</div></td>')
+    return ('<div style="font:700 13px Arial;color:#333;margin:14px 0 6px;text-transform:uppercase;letter-spacing:.03em">Last 14 days</div>'
+            '<table style="border-collapse:collapse;width:100%"><tr>' + "".join(cells) + '</tr></table>')
+
+def _weekly_sales_data(con, monday):
+    """Aggregate a Mon–Sun week starting at `monday` (a date)."""
+    days = [monday + timedelta(days=i) for i in range(7)]
+    per_day = []
+    ch_tot = {s: {"net": 0.0, "gross": 0.0, "orders": 0} for s in SALES_SOURCES}
+    tn = tg = 0.0; to = 0
+    for d in days:
+        rows, t = _sales_day_rows(con, d.isoformat())
+        for r in rows:
+            if r["has"]:
+                ch_tot[r["source"]]["net"] += r["net"]
+                ch_tot[r["source"]]["gross"] += r["gross"]
+                ch_tot[r["source"]]["orders"] += r["orders"]
+        per_day.append({"date": d, "net": t["net"], "gross": t["gross"], "orders": t["orders"]})
+        tn += t["net"]; tg += t["gross"]; to += t["orders"]
+    return {"days": per_day, "channels": ch_tot,
+            "net": tn, "gross": tg, "orders": to}
+
+def send_weekly_sales_email(con, monday, test=False):
+    """Monday-morning weekly sales recap for the week Mon..Sun starting `monday`."""
+    COLORS = {"pos": "#d98e2b", "doordash": "#e24536", "ubereats": "#2fa968", "grubhub": "#e8622a"}
+    cur = _weekly_sales_data(con, monday)
+    prev = _weekly_sales_data(con, monday - timedelta(days=7))
+    rng = f'{monday.strftime("%b %-d")} – {(monday + timedelta(days=6)).strftime("%b %-d, %Y")}'
+    net = cur["net"]; gross = cur["gross"]; orders = cur["orders"]
+    aov = (gross / orders) if orders else 0.0
+    active = [d for d in cur["days"] if d["net"] > 0]
+    avg_day = (net / len(active)) if active else 0.0
+
+    # 4-week trend (this week + 3 prior)
+    wk_trend = []
+    for k in range(3, -1, -1):
+        wd = _weekly_sales_data(con, monday - timedelta(days=7 * k))
+        wk_trend.append((monday - timedelta(days=7 * k), wd["net"]))
+
+    if net <= 0 and prev["net"] <= 0:
+        inner = '<div style="font:14px Arial;color:#555">No sales recorded for this week.</div>'
+        txt = [f'Weekly sales — {rng}', "", "No sales recorded."]
+        subject = f'{"[TEST] " if test else ""}Weekly sales — {rng}'
+        return _send(con, get_setting(con, "report_email"), subject, inner, "\n".join(txt),
+                     cc=get_setting(con, "sales_report_cc") or None,
+                     tag=("test " if test else "") + "weekly-sales " + monday.isoformat())
+
+    # Headline
+    pch = _pct(net, prev["net"])
+    head = (
+        '<table width="100%" style="border-collapse:collapse;background:#14110e;border-radius:14px">'
+        '<tr><td style="padding:22px 24px">'
+        f'<div style="font:12px Arial;text-transform:uppercase;letter-spacing:.08em;color:#d6a456">Net sales &middot; {rng}</div>'
+        f'<div style="font:800 40px Arial;color:#ffffff;line-height:1.1;margin:2px 0">${net:,.2f}</div>'
+        f'<div style="font:13px Arial;color:#b7ad9c">${gross:,.2f} gross &middot; {orders} orders &middot; ${aov:,.2f} avg order &middot; ${avg_day:,.0f}/day</div>'
+        '</td></tr></table>')
+
+    cmp_row = ('<table width="100%" style="border-collapse:separate;border-spacing:8px 0;margin:14px 0"><tr>'
+               + _cmp_cell(net, prev["net"], "vs last week")
+               + _cmp_cell(gross, prev["gross"], "gross vs last wk")
+               + _cmp_cell(orders, prev["orders"], "orders vs last wk")
+               + '</tr></table>')
+
+    # Day-by-day bars (horizontal, email-safe)
+    mxd = max([d["net"] for d in cur["days"]] + [1])
+    best = max(cur["days"], key=lambda d: d["net"])
+    drows = []
+    for d in cur["days"]:
+        w = max(1, int(round(d["net"] / mxd * 100)))
+        star = ' &#9733;' if (d["net"] == best["net"] and d["net"] > 0) else ''
+        drows.append(
+            f'<tr><td style="padding:5px 8px;font:13px Arial;color:#333;white-space:nowrap">{d["date"].strftime("%a %-d")}{star}</td>'
+            f'<td style="padding:5px 8px;width:100%"><div style="background:#eee;border-radius:5px;height:16px">'
+            f'<div style="background:#d98e2b;height:16px;border-radius:5px;width:{w}%"></div></div></td>'
+            f'<td style="padding:5px 8px;font:13px Arial;color:#14110e;text-align:right;white-space:nowrap"><b>${d["net"]:,.0f}</b></td>'
+            f'<td style="padding:5px 8px;font:12px Arial;color:#8a8072;text-align:right;white-space:nowrap">{d["orders"] or "—"} ord</td></tr>')
+    day_table = ('<div style="font:700 13px Arial;color:#333;margin:6px 0 6px;text-transform:uppercase;letter-spacing:.03em">Day by day</div>'
+                 '<table style="border-collapse:collapse;width:100%">' + "".join(drows) + '</table>')
+
+    # Channel mix
+    crows = []
+    for s in SALES_SOURCES:
+        c = cur["channels"][s]; pc = prev["channels"][s]
+        if c["net"] <= 0 and pc["net"] <= 0:
+            continue
+        col = COLORS.get(s, "#999")
+        share = (c["net"] / net * 100.0) if net else 0.0
+        caov = (c["gross"] / c["orders"]) if c["orders"] else 0.0
+        p = _pct(c["net"], pc["net"])
+        delta = (f'<span style="color:{"#1a7f37" if p>=0 else "#c0392b"}">{"&#9650;" if p>=0 else "&#9660;"} {abs(p):.0f}%</span>') if p is not None else '<span style="color:#9a8f80">—</span>'
+        bar = (f'<div style="background:#eee;border-radius:6px;height:7px;width:120px;overflow:hidden">'
+               f'<div style="background:{col};height:7px;width:{max(2,min(100,share)):.0f}%"></div></div>')
+        crows.append(
+            f'<tr><td {TD}><span style="color:{col}">&#9632;</span> <b>{SALES_SOURCES[s]}</b></td>'
+            f'<td {TDR}>{c["orders"] or "—"}</td>'
+            f'<td {TDR}>${c["gross"]:,.0f}</td>'
+            f'<td {TDR}><b>${c["net"]:,.0f}</b></td>'
+            f'<td {TDR}>{delta}</td>'
+            f'<td style="padding:8px 10px;border-bottom:1px solid #eee">{bar}'
+            f'<div style="font:11px Arial;color:#8a8072">{share:.0f}% &middot; ${caov:,.0f}/order</div></td></tr>')
+    ch_table = ('<div style="font:700 13px Arial;color:#333;margin:18px 0 8px;text-transform:uppercase;letter-spacing:.03em">By channel</div>'
+                '<table style="border-collapse:collapse;width:100%">'
+                f'<tr><th {TH}>Channel</th><th {THR}>Orders</th><th {THR}>Gross</th><th {THR}>Net</th><th {THR}>WoW</th><th {TH} style="text-align:left">Mix</th></tr>'
+                + "".join(crows)
+                + f'<tr><td style="padding:11px 10px;font:bold 14px Arial;border-top:2px solid #333">TOTAL</td>'
+                  f'<td {TDR} style="border-top:2px solid #333"><b>{orders}</b></td>'
+                  f'<td {TDR} style="border-top:2px solid #333"><b>${gross:,.0f}</b></td>'
+                  f'<td {TDR} style="border-top:2px solid #333"><b>${net:,.0f}</b></td>'
+                  f'<td style="border-top:2px solid #333"></td><td style="border-top:2px solid #333"></td></tr></table>')
+
+    # 4-week trend bars
+    mxw = max([v for _, v in wk_trend] + [1])
+    wcells = []
+    for wkd, v in wk_trend:
+        h = max(3, int(round(v / mxw * 58))) if v else 3
+        is_cur = (wkd == monday)
+        col = "#d98e2b" if is_cur else "#e7d2ad"
+        wcells.append(
+            f'<td style="vertical-align:bottom;padding:0 6px;text-align:center">'
+            f'<div style="height:62px;display:flex;align-items:flex-end;justify-content:center">'
+            f'<div style="width:40px;height:{h}px;background:{col};border-radius:4px 4px 0 0"></div></div>'
+            f'<div style="font:11px Arial;color:{"#14110e" if is_cur else "#b9ad99"};margin-top:4px">{wkd.strftime("%b %-d")}</div>'
+            f'<div style="font:11px Arial;color:#8a8072">${v:,.0f}</div></td>')
+    wk_bars = ('<div style="font:700 13px Arial;color:#333;margin:18px 0 6px;text-transform:uppercase;letter-spacing:.03em">4-week trend</div>'
+               '<table style="border-collapse:collapse"><tr>' + "".join(wcells) + '</tr></table>')
+
+    insight = (f'<div style="background:#faf6ee;border:1px solid #e9dcc2;border-radius:10px;padding:12px 14px;margin:16px 0;font:13px Arial;color:#5c4a2e;line-height:1.5">'
+               f'Best day was <b>{best["date"].strftime("%A")}</b> at <b>${best["net"]:,.0f}</b>. '
+               f'You averaged <b>${avg_day:,.0f}</b> across {len(active)} active day(s)'
+               + (f', <b>{abs(pch):.0f}% {"up" if pch>=0 else "down"}</b> from last week.' if pch is not None else '.')
+               + '</div>')
+
+    inner = (head + cmp_row + wk_bars + day_table + insight + ch_table
+             + '<div style="color:#8a8072;font:12px Arial;margin-top:14px;line-height:1.5">'
+               'Gross = customer sales before platform fees &middot; Net = your payout after fees. '
+               'Weekly recap covers Monday through Sunday.</div>')
+
+    txt = [f'Weekly sales — {rng}', "",
+           f'Net ${net:,.2f} | Gross ${gross:,.2f} | {orders} orders | ${aov:,.2f} avg | ${avg_day:,.0f}/day',
+           (f'vs last week: ${prev["net"]:,.2f} ({"+" if (pch or 0)>=0 else ""}{pch:.0f}%)' if pch is not None else f'vs last week: ${prev["net"]:,.2f}'),
+           "", "By day:"]
+    txt += [f'  {d["date"].strftime("%a %b %-d")}: ${d["net"]:,.2f} ({d["orders"]} ord)' for d in cur["days"]]
+    txt += ["", "By channel:"]
+    txt += [f'  {SALES_SOURCES[s]:<12} net ${cur["channels"][s]["net"]:>9,.2f}  {cur["channels"][s]["orders"]} ord'
+            for s in SALES_SOURCES if cur["channels"][s]["net"] > 0]
+
+    arrow = f' ({"+" if (pch or 0)>=0 else ""}{pch:.0f}% WoW)' if pch is not None else ''
+    subject = f'{"[TEST] " if test else ""}Weekly sales {rng} — ${net:,.0f} net{arrow}'
+    return _send(con, get_setting(con, "report_email"), subject, inner, "\n".join(txt),
+                 cc=get_setting(con, "sales_report_cc") or None,
+                 tag=("test " if test else "") + "weekly-sales " + monday.isoformat())
 
 def send_employee_weekly(con, wk, test=False, only_to=None):
     rows, _ = compute_week(con, wk, rounded=True)
@@ -2973,6 +3258,14 @@ def scheduler_loop():
                     ok, _ = send_weekly_email(con, last_wk)
                     if ok:
                         set_setting(con, "last_report_week", last_wk); con.commit()
+
+            # Weekly sales recap (Mon–Sun), default Monday morning.
+            if get_setting(con, "weekly_sales_report") == "1" and now.weekday() == gi("weekly_sales_day", 0) and _due(now_min, gi("weekly_sales_hour", 8) * 60 + gi("weekly_sales_min", 30)):
+                last_mon = now.date() - timedelta(days=now.weekday() + 7)
+                if get_setting(con, "last_weekly_sales_report") != last_mon.isoformat():
+                    ok, _ = send_weekly_sales_email(con, last_mon)
+                    if ok:
+                        set_setting(con, "last_weekly_sales_report", last_mon.isoformat()); con.commit()
 
             if get_setting(con, "employee_reports") == "1" and now.weekday() == gi("payroll_day", 2) and _due(now_min, gi("payroll_hour", 8) * 60 + gi("payroll_min", 5)):
                 last_wk = shift_add_days(this_week_key(), -7)

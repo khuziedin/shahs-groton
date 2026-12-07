@@ -352,10 +352,17 @@
     const apiNote=el("p","muted small");apiNote.innerHTML="Sends through your own Google account over port 443 — no Brevo, no app password. Credentials live in <b>data/credentials.json</b> on the tablet (set up once with get_gmail_token.py — see CREDENTIALS_SETUP.md).";
     c2.appendChild(gmailF); c2.appendChild(brevoF); c2.appendChild(apiNote);
     c2.appendChild(field("Owner — send my reports to",em));
+    const ccH=inp("text","name@email.com (optional)");ccH.value=s.report_cc||"";
+    const ccS=inp("text","name@email.com (optional)");ccS.value=s.sales_report_cc||"";
+    c2.appendChild(field("Also CC hours/labor reports to",ccH));
+    c2.appendChild(field("Also CC sales reports to",ccS));
+    const ccNote=el("p","muted small");ccNote.innerHTML="Optional extra recipient on your reports — add a manager, partner or accountant. Separate multiple with commas.";
+    c2.appendChild(ccNote);
     const syncMethod=()=>{const m=method.value;gmailF.style.display=m==="smtp"?"":"none";brevoF.style.display=m==="brevo"?"":"none";apiNote.style.display=m==="gmail_api"?"":"none";};
     method.onchange=syncMethod; syncMethod();
     c2.appendChild(saveBtn("Save email setup",async()=>{
-      const body={smtp_user:su.value.trim(),report_email:em.value.trim(),email_method:method.value};
+      const body={smtp_user:su.value.trim(),report_email:em.value.trim(),email_method:method.value,
+        report_cc:ccH.value.trim(),sales_report_cc:ccS.value.trim()};
       if(sp.value.trim())body.smtp_pass=sp.value.trim();
       if(bk.value.trim())body.brevo_api_key=bk.value.trim();
       await api("/api/admin/settings",{method:"POST",body:JSON.stringify(body)});toast("Saved");}));
@@ -395,6 +402,28 @@
     ce.appendChild(ceRow);
     const eNote=el("p","muted small mt");eNote.innerHTML="Set each person's email in <b>Team</b>. The test sends one sample stub to your owner address.";
     ce.appendChild(eNote);b.appendChild(ce);
+
+    // ---- Sales reports (daily + weekly) ----
+    const csd=card("Daily sales report (to you)","Each morning: yesterday's net sales by channel, with a 14-day trend and comparisons to last week.");
+    const sdEnable=chk("Send the daily sales report",s.daily_sales_report==="1");csd.appendChild(sdEnable);
+    const sdHr=inp("number","");sdHr.value=s.daily_sales_hour||"8";sdHr.min=0;sdHr.max=23;
+    const sdMn=inp("number","");sdMn.value=s.daily_sales_min||"10";sdMn.min=0;sdMn.max=59;
+    csd.appendChild(timeRow(null,sdHr,sdMn,false));
+    const csdRow=el("div");csdRow.style.display="flex";csdRow.style.gap="8px";csdRow.style.flexWrap="wrap";csdRow.style.marginTop="4px";
+    csdRow.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({daily_sales_report:sdEnable._c.checked?"1":"0",daily_sales_hour:sdHr.value,daily_sales_min:sdMn.value})});toast("Saved");}));
+    csdRow.appendChild(testBtn("Send test daily sales","sales_daily"));
+    csd.appendChild(csdRow);b.appendChild(csd);
+
+    const csw=card("Weekly sales recap (to you)","Every Monday morning: last week's Mon–Sun totals, best day, 4-week trend, day-by-day and by-channel with week-over-week change.");
+    const swEnable=chk("Send the weekly sales recap",s.weekly_sales_report==="1");csw.appendChild(swEnable);
+    const swDay=sel(DAYS,s.weekly_sales_day||"0");
+    const swHr=inp("number","");swHr.value=s.weekly_sales_hour||"8";swHr.min=0;swHr.max=23;
+    const swMn=inp("number","");swMn.value=s.weekly_sales_min||"30";swMn.min=0;swMn.max=59;
+    csw.appendChild(timeRow(swDay,swHr,swMn,true));
+    const cswRow=el("div");cswRow.style.display="flex";cswRow.style.gap="8px";cswRow.style.flexWrap="wrap";cswRow.style.marginTop="4px";
+    cswRow.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({weekly_sales_report:swEnable._c.checked?"1":"0",weekly_sales_day:swDay.value,weekly_sales_hour:swHr.value,weekly_sales_min:swMn.value})});toast("Saved");}));
+    cswRow.appendChild(testBtn("Send test weekly sales","sales_weekly"));
+    csw.appendChild(cswRow);b.appendChild(csw);
 
     const cpr=card("Payroll & rounding","Your payroll workbook attaches to the Monday email. Rounding applies ONLY to the emailed reports and payroll — the app always shows actual clock times.");
     const rnd=sel([["0","No rounding"],["5","Nearest 5 min"],["10","Nearest 10 min"],["15","Nearest 15 min"],["30","Nearest 30 min"]],s.round_minutes||"15");
