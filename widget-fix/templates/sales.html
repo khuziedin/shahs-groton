@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sales — Shah's Halal</title>
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="theme-color" content="#14110e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sales">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:#14110e;color:#f4efe7;
+    font-family:"IBM Plex Sans",-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%}
+  .disp{font-family:"Bricolage Grotesque",system-ui,sans-serif;letter-spacing:-.01em}
+  .top{position:sticky;top:0;z-index:5;background:#14110e;border-bottom:1px solid #2a241d;padding:14px 16px 0}
+  .top .ttl{font-size:22px;font-weight:800;line-height:1;font-family:"Bricolage Grotesque",system-ui,sans-serif;letter-spacing:-.01em}
+  .top .sub{font-size:12.5px;color:#b06d10;font-weight:600;margin-top:3px}
+  .tabs{display:flex;gap:4px;margin-top:12px;background:#1c1811;border:1px solid #2a241d;border-radius:13px;padding:4px}
+  .tabs button{flex:1;border:0;background:transparent;color:#9a8f80;font:700 13.5px "IBM Plex Sans",sans-serif;padding:9px 6px;border-radius:10px;cursor:pointer}
+  .tabs button.on{background:#b06d10;color:#fff}
+  .wrap{padding:14px 14px 100px;max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+  .pane{display:none}.pane.on{display:block}
+  .card{background:#1c1811;border:1px solid #2a241d;border-radius:18px;padding:16px;margin-bottom:10px}
+  .card h2{margin:0 0 12px;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:#9a8f80;font-weight:700}
+  .strip{display:flex;gap:8px;margin-bottom:10px}
+  .stat{flex:1;background:#1c1811;border:1px solid #2a241d;border-radius:14px;padding:13px 10px;text-align:center}
+  .stat .sv{font-size:21px;font-weight:800;font-variant-numeric:tabular-nums;color:#f4efe7}
+  .stat .sl{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#9a8f80;font-weight:700;margin-top:3px}
+  .stat .sd{font-size:11px;font-weight:700;margin-top:2px}
+  .up{color:#58c27d}.down{color:#e07a7a}.flatc{color:#9a8f80}
+  /* analytics */
+  .kpis{display:flex;gap:10px;flex-wrap:wrap}
+  .kpi{flex:1;min-width:120px}
+  .kpi .kv{font-size:19px;font-weight:800;font-variant-numeric:tabular-nums}
+  .kpi .kl{font-size:11px;color:#9a8f80;text-transform:uppercase;letter-spacing:.04em;font-weight:700;margin-top:2px}
+  .mix .mrow{margin:9px 0}
+  .mix .ml{display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px}
+  .mix .mk{color:#d7cdbd;display:flex;align-items:center;gap:7px}
+  .mix .mv{color:#9a8f80;font-variant-numeric:tabular-nums}
+  .mdot{width:9px;height:9px;border-radius:50%;flex:none}
+  .mtrack{height:8px;border-radius:999px;background:#241f18;overflow:hidden}
+  .mfill{height:100%;border-radius:999px}
+  /* day list */
+  .day{background:#1c1811;border:1px solid #2a241d;border-radius:16px;overflow:hidden;margin-bottom:8px}
+  .dhead{display:flex;justify-content:space-between;align-items:center;padding:14px 15px;cursor:pointer}
+  .dl{display:flex;align-items:center;gap:8px}
+  .dd{font-size:15.5px;font-weight:700}
+  .badge{font-size:10px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:999px}
+  .badge.live{background:#17351f;color:#6fd392}
+  .badge.fin{background:#20243a;color:#8fa6e6}
+  .badge.est{background:#3a2f17;color:#e0b45e}
+  .dr{display:flex;align-items:center;gap:9px;font-variant-numeric:tabular-nums}
+  .dr b{font-size:17px}
+  .dr .dgro{font-size:11px;color:#8a8072}
+  .chev{color:#8a8072;transition:transform .2s;font-size:12px}
+  .day.open .chev{transform:rotate(180deg)}
+  .body{display:none;padding:2px 15px 14px;border-top:1px solid #241f18}
+  .day.open .body{display:block}
+  .drow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #211c15}
+  .drow:last-child{border-bottom:0}
+  .dot{width:10px;height:10px;border-radius:50%;flex:none}
+  .cinfo{flex:1;min-width:0}
+  .cname{font-size:14px;color:#e7ddcd;font-weight:650}
+  .cmeta{font-size:11.5px;color:#8a8072;margin-top:2px}
+  .cbar{height:6px;border-radius:999px;background:#241f18;overflow:hidden;margin-top:5px;max-width:160px}
+  .cbarf{height:100%;border-radius:999px}
+  .cvals{text-align:right;white-space:nowrap}
+  .cnet{font-size:14.5px;font-weight:700;font-variant-numeric:tabular-nums}
+  .cgro{font-size:11.5px;color:#8a8072}
+  .dtot{display:flex;justify-content:space-between;align-items:baseline;margin-top:12px;padding-top:12px;border-top:1px solid #3a342c}
+  .dtot .tl{font-weight:800}.dtot .tl small{display:block;color:#8a8072;font-weight:600;font-size:11.5px;margin-top:2px}
+  .dtot .tv{text-align:right}
+  .dtot .tvn{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums}
+  .dtot .tvc{font-size:11.5px;font-weight:700;margin-top:2px}
+  /* period navigator */
+  .modeseg{display:flex;gap:4px;background:#1c1811;border:1px solid #2a241d;border-radius:12px;padding:4px;margin-bottom:10px}
+  .modeseg button{flex:1;border:0;background:transparent;color:#9a8f80;font:700 13px "IBM Plex Sans",sans-serif;padding:9px;border-radius:9px;cursor:pointer}
+  .modeseg button.on{background:#2a241d;color:#f4efe7}
+  .nav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+  .nav button{width:42px;height:42px;flex:none;border:1px solid #2a241d;background:#1c1811;color:#e7ddcd;border-radius:12px;font-size:18px;cursor:pointer}
+  .nav button:disabled{opacity:.3;cursor:default}
+  .nav .rng{flex:1;text-align:center}
+  .nav .rng .r1{font:800 17px "Bricolage Grotesque",system-ui,sans-serif;letter-spacing:-.01em}
+  .nav .rng .r2{font-size:11.5px;color:#9a8f80;margin-top:1px}
+  .chart{width:100%;display:block}
+  .clegend{display:flex;gap:16px;justify-content:center;margin-top:8px;font-size:11.5px;color:#9a8f80}
+  .clegend span{display:inline-flex;align-items:center;gap:6px}
+  .clegend i{width:14px;height:3px;border-radius:2px;display:inline-block}
+  .clegend i.dash{background:transparent !important;border-top:2px dashed #7d7260;height:0;width:16px}
+  /* comparison tiles */
+  .cmp{display:flex;gap:8px;margin-bottom:10px}
+  .cmpc{flex:1;background:#1c1811;border:1px solid #2a241d;border-radius:14px;padding:12px 11px;text-align:left}
+  .cmpc .cl{font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;color:#9a8f80;font-weight:700}
+  .cmpc .cvv{font-size:19px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:5px;font-family:"Bricolage Grotesque",system-ui,sans-serif}
+  .cmpc .cb{font-size:11px;color:#8a8072;margin-top:2px}
+  .cmpc .cdl{font-size:12px;font-weight:800;margin-top:4px}
+  /* interactive chart */
+  .ic{position:relative;width:100%;touch-action:pan-y}
+  .ic svg{display:block;width:100%}
+  .ic .ictip{position:absolute;pointer-events:none;background:#000;border:1px solid #3a342c;border-radius:9px;padding:7px 9px;font-size:11.5px;color:#f4efe7;transform:translateX(-50%);white-space:nowrap;opacity:0;transition:opacity .08s;z-index:5;box-shadow:0 6px 18px rgba(0,0,0,.5)}
+  .ic .ictip b{font-size:13px}
+  .ic .icdot{fill:#f4c66a}
+  .pdelta{display:inline-block;font-size:11px;font-weight:800;margin-left:6px;vertical-align:middle}
+  .pdelta.up{color:#3fbf6f}.pdelta.down{color:#e2685a}.pdelta.flat{color:#8a8072}
+  .hrpeak{font-size:11.5px;color:#8a8072;padding-top:8px}
+  /* ranked (busiest) */
+  .rk{display:flex;align-items:center;gap:10px;margin:9px 0}
+  .rk .rkn{width:34px;font-size:12.5px;color:#d7cdbd;font-weight:650;flex:none}
+  .rk .rkt{flex:1;height:14px;border-radius:999px;background:#241f18;overflow:hidden}
+  .rk .rkf{height:100%;border-radius:999px;background:#e0a33a}
+  .rk .rkv{width:78px;text-align:right;font-size:12.5px;font-variant-numeric:tabular-nums;color:#e7ddcd;flex:none}
+  .rk.hot .rkf{background:#f4c66a}
+  .wkrow{display:flex;align-items:center;gap:11px;padding:13px 4px;border-bottom:1px solid #241f18;cursor:pointer}
+  .wkrow:last-child{border-bottom:0}
+  .wkrow:active{background:#201b14}
+  .wkinfo{flex:1;min-width:0}
+  .wkname{font-size:14.5px;font-weight:700;color:#f4efe7}
+  .wkmeta{font-size:11.5px;color:#8a8072;margin-top:2px}
+  .wkbar{height:6px;border-radius:999px;background:#241f18;overflow:hidden;margin-top:6px;max-width:200px}
+  .wkbarf{height:100%;border-radius:999px;background:#e0a33a}
+  .wkvals{text-align:right;white-space:nowrap}
+  .wkvals b{font-size:15.5px;font-variant-numeric:tabular-nums}
+  .wkvals .wkchev{color:#8a8072;font-size:12px;margin-left:7px}
+  .empty,.loading{color:#9a8f80;text-align:center;padding:50px 16px;line-height:1.6}
+  .note{color:#8a8072;font-size:12px;text-align:center;line-height:1.5;padding:4px 10px 0}
+  .btn{display:block;width:100%;border:0;background:#2a241d;color:#e7ddcd;font:700 13.5px "IBM Plex Sans",sans-serif;padding:12px;border-radius:12px;cursor:pointer;margin-top:4px}
+  .btn:active{background:#332c23}
+  #finframe{width:100%;border:0;background:transparent;min-height:400px}
+  /* items */
+  .seg{display:flex;gap:4px;background:#1c1811;border:1px solid #2a241d;border-radius:12px;padding:4px;margin-bottom:12px}
+  .seg button{flex:1;border:0;background:transparent;color:#9a8f80;font:700 13px "IBM Plex Sans",sans-serif;padding:8px;border-radius:9px;cursor:pointer}
+  .seg button.on{background:#2a241d;color:#f4efe7}
+  .irow{display:flex;align-items:center;gap:11px;padding:11px 4px;border-bottom:1px solid #241f18}
+  .irank{width:22px;text-align:center;font-weight:800;color:#8a8072;font-variant-numeric:tabular-nums;flex:none}
+  .iinfo{flex:1;min-width:0}
+  .iname{font-size:14.5px;font-weight:650;color:#f4efe7}
+  .ichips{font-size:11.5px;color:#8a8072;margin-top:3px;display:flex;gap:6px;flex-wrap:wrap}
+  .ichip{display:inline-flex;align-items:center;gap:4px}
+  .iqty{text-align:right;white-space:nowrap}
+  .iqty b{font-size:19px;font-variant-numeric:tabular-nums}
+  .iqty small{display:block;color:#8a8072;font-size:11.5px}
+  .idot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
+  .toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:#2a241d;color:#f4efe7;
+    padding:10px 16px;border-radius:999px;font-size:13.5px;opacity:0;transition:opacity .2s;z-index:90;pointer-events:none;border:1px solid #3a342c}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="ttl">Sales</div>
+  <div class="sub">Daily, weekly &amp; monthly sales</div>
+  <div class="tabs" id="tabs">
+    <button data-p="sales" class="on">Sales</button>
+    <button data-p="items">Items</button>
+    <button data-p="fin">Finances</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="pane on" id="pane-sales"><div class="loading">Loading…</div></div>
+  <div class="pane" id="pane-items"><div class="loading">Loading…</div></div>
+  <div class="pane" id="pane-fin">
+    <iframe id="finframe" src="about:blank" scrolling="no"></iframe>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/static/sales.js?v={{ver}}"></script>
+<script src="/static/nav.js?v={{ver}}"></script>
+</body>
+</html>
