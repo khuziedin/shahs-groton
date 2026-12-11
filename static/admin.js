@@ -465,9 +465,9 @@
       widBox.innerHTML="";
       const steps=el("ol");steps.style.cssText="margin:0 0 10px 18px;padding:0;font-size:12.5px;line-height:1.7;color:#cfc6b8";
       steps.innerHTML="<li>Install <b>Scriptable</b> from the App Store (free).</li>"+
-        "<li>Open Scriptable → <b>+</b> → paste the script below → name it <b>Shah's Sales</b>.</li>"+
+        "<li>Open Scriptable → <b>+</b> → paste the <b>loader</b> (link below) → name it <b>Shah's Sales</b>. You only paste this once — it updates itself.</li>"+
         "<li>Home Screen → long-press → <b>+</b> → Scriptable → add the widget.</li>"+
-        "<li>Long-press the widget → <b>Edit Widget</b> → Script: <b>Shah's Sales</b>, and paste the URL below into <b>Parameter</b>.</li>";
+        "<li>Long-press the widget → <b>Edit Widget</b> → Script: <b>Shah's Sales</b>, and paste the Widget URL below into <b>Parameter</b>.</li>";
       widBox.appendChild(steps);
       function copyRow(label,val){
         const d=el("div");d.style.cssText="margin:8px 0";
@@ -478,9 +478,9 @@
         r.appendChild(code);r.appendChild(cp);d.appendChild(r);return d;
       }
       widBox.appendChild(copyRow("Widget URL (paste into the widget's Parameter)", w.url));
-      const openScript=el("a");openScript.href=w.script_url;openScript.target="_blank";openScript.className="btn sm";openScript.textContent="Open the script to copy";openScript.style.cssText="display:inline-block;margin-top:6px;text-decoration:none";
+      const openScript=el("a");openScript.href=(w.loader_url||w.script_url);openScript.target="_blank";openScript.className="btn sm";openScript.textContent="Open the loader to copy (paste once)";openScript.style.cssText="display:inline-block;margin-top:6px;text-decoration:none";
       widBox.appendChild(openScript);
-      const note=el("p","muted small");note.style.marginTop="8px";note.innerHTML="Keep this URL private — anyone with it can see today's totals. iOS refreshes widgets on its own schedule (about every 10–20 min).";
+      const note=el("p","muted small");note.style.marginTop="8px";note.innerHTML="The loader auto-updates, so you never re-paste after a change. Keep the Widget URL private — anyone with it can see today's totals. iOS refreshes widgets on its own schedule (it won't go second-by-second — tap the widget, or open the app, for the live view).";
       widBox.appendChild(note);
 
       // CarPlay / Siri voice

@@ -960,6 +960,7 @@ def api_widget_info():
     return jsonify({"url": base + "/api/widget/summary?key=" + key,
                     "base": base, "key": key,
                     "say_url": base + "/api/widget/say?key=" + key,
+                    "loader_url": base + "/static/shahs-widget-loader.js",
                     "script_url": base + "/static/shahs-widget.js"})
 
 @app.route("/api/push/test", methods=["POST"])
