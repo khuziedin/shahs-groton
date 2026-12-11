@@ -118,7 +118,7 @@ try{new ResizeObserver(post).observe(document.body);}catch(e){}
 window.addEventListener("load",post);setInterval(post,1200);})();
 </script>
 {% endif %}
-<script src="/static/finances.js"></script>
-{% if not embed %}<script src="/static/nav.js"></script>{% endif %}
+<script src="/static/finances.js?v={{ver}}"></script>
+{% if not embed %}<script src="/static/nav.js?v={{ver}}"></script>{% endif %}
 </body>
 </html>

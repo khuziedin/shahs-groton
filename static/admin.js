@@ -456,6 +456,34 @@
       logBox.appendChild(tbl);
     })();
 
+    // ---- iPhone widget ----
+    const cwid=card("iPhone widget","Show today's sales on your iPhone Home or Lock Screen with the free Scriptable app.");
+    const widBox=el("div");widBox.innerHTML='<p class="muted small">Loading…</p>';cwid.appendChild(widBox);
+    b.appendChild(cwid);
+    (async()=>{
+      let w; try{ w=await api("/api/widget/info"); }catch(e){ widBox.innerHTML='<p class="muted small">Couldn\'t load.</p>'; return; }
+      widBox.innerHTML="";
+      const steps=el("ol");steps.style.cssText="margin:0 0 10px 18px;padding:0;font-size:12.5px;line-height:1.7;color:#cfc6b8";
+      steps.innerHTML="<li>Install <b>Scriptable</b> from the App Store (free).</li>"+
+        "<li>Open Scriptable → <b>+</b> → paste the script below → name it <b>Shah's Sales</b>.</li>"+
+        "<li>Home Screen → long-press → <b>+</b> → Scriptable → add the widget.</li>"+
+        "<li>Long-press the widget → <b>Edit Widget</b> → Script: <b>Shah's Sales</b>, and paste the URL below into <b>Parameter</b>.</li>";
+      widBox.appendChild(steps);
+      function copyRow(label,val){
+        const d=el("div");d.style.cssText="margin:8px 0";
+        const lb=el("div","muted small");lb.textContent=label;d.appendChild(lb);
+        const r=el("div");r.style.cssText="display:flex;gap:8px;align-items:center";
+        const code=el("input");code.type="text";code.value=val;code.readOnly=true;code.style.cssText="flex:1;font:12px monospace;padding:7px 9px;background:#1c1811;border:1px solid #2a241d;border-radius:8px;color:#e7ddcd;overflow:hidden";
+        const cp=el("button","btn sm","Copy");cp.onclick=function(){code.select();try{document.execCommand("copy");}catch(e){} navigator.clipboard&&navigator.clipboard.writeText(val); toast("Copied");};
+        r.appendChild(code);r.appendChild(cp);d.appendChild(r);return d;
+      }
+      widBox.appendChild(copyRow("Widget URL (paste into the widget's Parameter)", w.url));
+      const openScript=el("a");openScript.href=w.script_url;openScript.target="_blank";openScript.className="btn sm";openScript.textContent="Open the script to copy";openScript.style.cssText="display:inline-block;margin-top:6px;text-decoration:none";
+      widBox.appendChild(openScript);
+      const note=el("p","muted small");note.style.marginTop="8px";note.innerHTML="Keep this URL private — anyone with it can see today's totals. iOS refreshes widgets on its own schedule (about every 10–20 min).";
+      widBox.appendChild(note);
+    })();
+
     const cpr=card("Payroll & rounding","Your payroll workbook attaches to the Monday email. Rounding applies ONLY to the emailed reports and payroll — the app always shows actual clock times.");
     const rnd=sel([["0","No rounding"],["5","Nearest 5 min"],["10","Nearest 10 min"],["15","Nearest 15 min"],["30","Nearest 30 min"]],s.round_minutes||"15");
     cpr.appendChild(field("Round punches to",rnd));

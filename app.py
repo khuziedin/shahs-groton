@@ -47,6 +47,30 @@ def lan_ip():
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
 
+@app.context_processor
+def _inject_ver():
+    """Cache-buster for static JS/CSS: the newest static-file mtime. A deploy
+    changes it, so browsers always fetch the current files instead of a stale
+    cached copy."""
+    try:
+        d = os.path.join(BASE, "static")
+        m = max(os.path.getmtime(os.path.join(d, f)) for f in os.listdir(d)
+                if f.endswith((".js", ".css")))
+        return {"ver": str(int(m))}
+    except Exception:
+        return {"ver": "1"}
+
+@app.after_request
+def _revalidate_html(resp):
+    """HTML always revalidates so a deploy's new ?v= tags load immediately; the
+    versioned static files themselves can still be cached hard."""
+    try:
+        if resp.mimetype == "text/html":
+            resp.headers["Cache-Control"] = "no-cache"
+    except Exception:
+        pass
+    return resp
+
 DEFAULT_SETTINGS = {
     "store_name": "Shah's Halal — Groton",
     "admin_pin": "1234",
@@ -97,6 +121,7 @@ DEFAULT_SETTINGS = {
     "vapid_priv": "",
     "vapid_pub": "",
     "vapid_sub": "",
+    "widget_key": "",
 }
 
 SEED_EMPLOYEES = [
@@ -565,7 +590,7 @@ def _public_gate():
         return
     p = request.path
     if (p == "/owner/login" or p.startswith("/static/")
-            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest")):
+            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest", "/api/widget/summary")):
         # These carry their own token password (checked in the route), so the
         # live-sales watcher can post over the public URL without a cookie.
         return
@@ -710,19 +735,32 @@ def send_push(con, title, body):
     import urllib.request, urllib.error
     sent = 0
     for s in subs:
-        try:
-            req = urllib.request.Request(
-                s["endpoint"], data=b"", method="POST",
-                headers={"Authorization": _vapid_header(priv, pub, s["endpoint"], sub),
-                         "TTL": "120", "Urgency": "high", "Content-Length": "0"})
-            urllib.request.urlopen(req, timeout=10)
+        delivered = False
+        for attempt in range(3):
+            try:
+                # TTL 24h: if the phone is locked/offline, the push service holds
+                # the message and delivers it when the phone reconnects, instead of
+                # dropping it after 2 minutes. Rebuilt each attempt so the VAPID JWT
+                # is always fresh.
+                req = urllib.request.Request(
+                    s["endpoint"], data=b"", method="POST",
+                    headers={"Authorization": _vapid_header(priv, pub, s["endpoint"], sub),
+                             "TTL": "86400", "Urgency": "high", "Content-Length": "0"})
+                urllib.request.urlopen(req, timeout=10)
+                delivered = True
+                break
+            except urllib.error.HTTPError as e:
+                if e.code in (404, 410):          # subscription gone — stop, prune
+                    con.execute("DELETE FROM push_subs WHERE id=?", (s["id"],))
+                    break
+                if e.code in (429, 500, 502, 503, 504):  # transient — back off & retry
+                    time.sleep(0.6 * (attempt + 1)); continue
+                break
+            except Exception:
+                time.sleep(0.6 * (attempt + 1)); continue
+        if delivered:
             con.execute("UPDATE push_subs SET last_ok=? WHERE id=?", (int(time.time()), s["id"]))
             sent += 1
-        except urllib.error.HTTPError as e:
-            if e.code in (404, 410):
-                con.execute("DELETE FROM push_subs WHERE id=?", (s["id"],))
-        except Exception:
-            pass
     con.commit()
     return sent
 
@@ -743,17 +781,33 @@ SW_JS = """
 self.addEventListener('install', function(e){ self.skipWaiting(); });
 self.addEventListener('activate', function(e){ e.waitUntil(self.clients.claim()); });
 self.addEventListener('push', function(event){
-  event.waitUntil(
-    fetch('/api/push/latest', {credentials:'same-origin'})
+  // iOS drops the subscription if a push event ever finishes without showing a
+  // notification, so we ALWAYS show one. We try to fetch the real text, but race
+  // it against a short timeout and fall back to generic text so a slow or failed
+  // fetch can never swallow the alert.
+  function timeout(ms){ return new Promise(function(res){ setTimeout(function(){ res(null); }, ms); }); }
+  var getText = Promise.race([
+    fetch('/api/push/latest', {credentials:'same-origin', cache:'no-store'})
       .then(function(r){ return r.ok ? r.json() : null; })
-      .catch(function(){ return null; })
-      .then(function(d){
-        d = d || {title:"Shah's Halal Groton", body:'Activity at the shop'};
-        return self.registration.showNotification(d.title || "Shah's Halal Groton", {
-          body: d.body || '', icon:'/static/icon-192.png', badge:'/static/icon-192.png',
-          tag:'shahs-punch', renotify:true, vibrate:[60,40,60]
-        });
-      })
+      .catch(function(){ return null; }),
+    timeout(3500)
+  ]);
+  event.waitUntil(
+    getText.then(function(d){
+      d = d || {};
+      var title = d.title || "Shah's Halal Groton";
+      var body  = d.body  || 'New activity at the shop';
+      var tag   = 'shahs-' + (d.ts || Date.now());  // distinct alerts don't overwrite
+      return self.registration.showNotification(title, {
+        body: body, icon:'/static/icon-192.png', badge:'/static/icon-192.png',
+        tag: tag, renotify:true, vibrate:[60,40,60], requireInteraction:false
+      });
+    }).catch(function(){
+      return self.registration.showNotification("Shah's Halal Groton", {
+        body:'New activity at the shop', icon:'/static/icon-192.png', badge:'/static/icon-192.png',
+        tag:'shahs-'+Date.now(), renotify:true
+      });
+    })
   );
 });
 self.addEventListener('notificationclick', function(event){
@@ -821,6 +875,59 @@ def api_push_status():
     n = con.execute("SELECT COUNT(*) c FROM push_subs").fetchone()["c"]
     return jsonify({"subs": n, "enabled": get_setting(con, "push_on_punch", "1") == "1",
                     "have_key": bool(pub)})
+
+def ensure_widget_key(con):
+    k = get_setting(con, "widget_key", "")
+    if not k:
+        k = new_token()
+        set_setting(con, "widget_key", k); con.commit()
+    return k
+
+@app.route("/api/widget/summary")
+def api_widget_summary():
+    """Read-only today's-sales summary for the iPhone (Scriptable) widget.
+    Authed by a dedicated key so the widget never needs a login cookie."""
+    con = db()
+    key = ensure_widget_key(con)
+    if request.args.get("key", "") != key:
+        return jsonify({"error": "bad key"}), 403
+    day = _today_key()
+    rows = con.execute("SELECT source,net,gross,orders,updated FROM sales_live WHERE day=?", (day,)).fetchall()
+    chans, tn, tg, to, upd = [], 0.0, 0.0, 0, 0
+    for s in SALES_SOURCES:
+        r = next((x for x in rows if x["source"] == s), None)
+        net = (r["net"] if r else 0) or 0; gross = (r["gross"] if r else 0) or 0
+        orders = (r["orders"] if r else 0) or 0
+        if r and r["updated"]:
+            upd = max(upd, r["updated"])
+        chans.append({"source": s, "label": SALES_SOURCES[s],
+                      "net": round(net, 2), "orders": orders})
+        tn += net; tg += gross; to += orders
+    # yesterday + same weekday last week for a quick trend on the widget
+    y = (datetime.now(TZ()).date() - timedelta(days=1)).isoformat()
+    lw = (datetime.now(TZ()).date() - timedelta(days=7)).isoformat()
+    def day_net(dk):
+        return round(sum((x["net"] or 0) for x in con.execute("SELECT net FROM sales_live WHERE day=?", (dk,)).fetchall()), 2)
+    # who's on the clock right now
+    now_ts = int(time.time())
+    onclock = con.execute("""SELECT p.clock_in, e.name FROM punches p JOIN employees e ON e.id=p.emp_id
+                             WHERE p.clock_out IS NULL ORDER BY p.clock_in""").fetchall()
+    staff = [{"name": r["name"], "since": r["clock_in"],
+              "mins": int(max(0, (now_ts - r["clock_in"]) // 60))} for r in onclock]
+    return jsonify({"day": day, "net": round(tn, 2), "gross": round(tg, 2), "orders": to,
+                    "updated": upd, "channels": chans,
+                    "yesterday_net": day_net(y), "last_week_net": day_net(lw),
+                    "on_clock": staff, "on_clock_count": len(staff)})
+
+@app.route("/api/widget/info")
+def api_widget_info():
+    require_owner()
+    con = db()
+    key = ensure_widget_key(con)
+    base = request.url_root.rstrip("/")
+    return jsonify({"url": base + "/api/widget/summary?key=" + key,
+                    "base": base, "key": key,
+                    "script_url": base + "/static/shahs-widget.js"})
 
 @app.route("/api/push/test", methods=["POST"])
 def api_push_test():
