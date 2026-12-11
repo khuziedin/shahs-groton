@@ -382,13 +382,15 @@
     cdRow.appendChild(testBtn("Send test daily","daily"));
     cd.appendChild(cdRow);b.appendChild(cd);
 
-    const cw=card("Weekly team summary (to you)","Your whole-team hours & pay for the week that just ended.");
+    const cw=card("Weekly team summary (to you)","Your whole-team hours & pay for the week that just ended, with the payroll workbook attached.");
+    const whAuto=chk("Send automatically each week",s.weekly_hours_report!=="0");cw.appendChild(whAuto);
     const wDay=sel(DAYS,s.report_day||"0");
     const wHr=inp("number","");wHr.value=s.report_hour||"7";wHr.min=0;wHr.max=23;
     const wMn=inp("number","");wMn.value=s.report_min||"50";wMn.min=0;wMn.max=59;
     cw.appendChild(timeRow(wDay,wHr,wMn,true));
+    const whNote=el("p","muted small");whNote.innerHTML="Turn off to send it only when you tap the button below.";cw.appendChild(whNote);
     const cwRow=el("div");cwRow.style.display="flex";cwRow.style.gap="8px";cwRow.style.flexWrap="wrap";cwRow.style.marginTop="4px";
-    cwRow.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({report_day:wDay.value,report_hour:wHr.value,report_min:wMn.value})});toast("Saved");}));
+    cwRow.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({weekly_hours_report:whAuto._c.checked?"1":"0",report_day:wDay.value,report_hour:wHr.value,report_min:wMn.value})});toast("Saved");}));
     cwRow.appendChild(runBtn("Email last week now","hours"));
     cwRow.appendChild(testBtn("Test (this week)","weekly"));
     cw.appendChild(cwRow);b.appendChild(cw);
@@ -428,6 +430,31 @@
     cswRow.appendChild(runBtn("Email last week now","sales"));
     cswRow.appendChild(testBtn("Test (this week)","sales_weekly"));
     csw.appendChild(cswRow);b.appendChild(csw);
+
+    // ---- Recent report activity (so you can see what sent / what failed) ----
+    const clog=card("Recent report activity","Every automated email the tablet has tried to send, newest first. A red row shows why one failed.");
+    const logBox=el("div");logBox.innerHTML='<p class="muted small">Loading…</p>';clog.appendChild(logBox);
+    b.appendChild(clog);
+    (async()=>{
+      let r; try{ r=await api("/api/admin/report_log"); }catch(e){ logBox.innerHTML='<p class="muted small">Couldn\'t load.</p>'; return; }
+      const who=el("p","muted small");
+      who.innerHTML="Reports go to <b>"+(r.recipient?escH(r.recipient):"— set your owner email above —")+"</b>"+
+        (r.cc_hours?" · hours CC "+escH(r.cc_hours):"")+(r.cc_sales?" · sales CC "+escH(r.cc_sales):"");
+      logBox.innerHTML=""; logBox.appendChild(who);
+      if(!r.log||!r.log.length){ const p=el("p","muted small");p.textContent="Nothing sent yet since the last update.";logBox.appendChild(p); return; }
+      const tbl=el("div");tbl.style.marginTop="6px";
+      r.log.forEach(function(x){
+        const row=el("div");row.style.cssText="display:flex;gap:8px;align-items:baseline;padding:6px 0;border-bottom:1px solid #eee;font-size:12.5px";
+        const dt=new Date((x.at||0)*1000);
+        const when=dt.toLocaleDateString(undefined,{month:"short",day:"numeric"})+" "+dt.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});
+        row.innerHTML='<span style="width:14px">'+(x.ok?'✅':'⚠️')+'</span>'+
+          '<span style="flex:1"><b>'+escH(x.name)+'</b> <span class="muted">'+escH(x.target||"")+'</span>'+
+          (x.ok?'':'<div style="color:#c0392b">'+escH(x.msg||"failed")+'</div>')+'</span>'+
+          '<span class="muted" style="white-space:nowrap">'+when+'</span>';
+        tbl.appendChild(row);
+      });
+      logBox.appendChild(tbl);
+    })();
 
     const cpr=card("Payroll & rounding","Your payroll workbook attaches to the Monday email. Rounding applies ONLY to the emailed reports and payroll — the app always shows actual clock times.");
     const rnd=sel([["0","No rounding"],["5","Nearest 5 min"],["10","Nearest 10 min"],["15","Nearest 15 min"],["30","Nearest 30 min"]],s.round_minutes||"15");

@@ -81,6 +81,7 @@ DEFAULT_SETTINGS = {
     "last_daily_report": "",
     "daily_sales_report": "1", "daily_sales_hour": "8", "daily_sales_min": "10",
     "last_daily_sales_report": "", "sales_report_cc": "",
+    "weekly_hours_report": "1",
     "weekly_sales_report": "1", "weekly_sales_day": "0", "weekly_sales_hour": "8", "weekly_sales_min": "30",
     "last_weekly_sales_report": "",
     "employee_reports": "1", "payroll_day": "2", "payroll_hour": "8", "payroll_min": "5",
@@ -251,6 +252,24 @@ def init_db():
         sales REAL DEFAULT 0,
         updated INTEGER DEFAULT 0,
         PRIMARY KEY(day, source, item)
+    );
+    CREATE TABLE IF NOT EXISTS sales_hourly(
+        source TEXT NOT NULL,
+        day TEXT NOT NULL,
+        hour INTEGER NOT NULL,
+        gross REAL DEFAULT 0,
+        net REAL DEFAULT 0,
+        orders INTEGER DEFAULT 0,
+        updated INTEGER DEFAULT 0,
+        PRIMARY KEY(source, day, hour)
+    );
+    CREATE TABLE IF NOT EXISTS report_log(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        target TEXT,
+        ok INTEGER DEFAULT 0,
+        msg TEXT,
+        at INTEGER DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS finance_expenses(
         category TEXT NOT NULL,
@@ -546,7 +565,7 @@ def _public_gate():
         return
     p = request.path
     if (p == "/owner/login" or p.startswith("/static/")
-            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest")):
+            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest")):
         # These carry their own token password (checked in the route), so the
         # live-sales watcher can post over the public URL without a cookie.
         return
@@ -897,6 +916,61 @@ def api_items_ingest():
         n += 1
     con.commit()
     return jsonify({"ok": True, "items": n})
+
+@app.route("/api/sales/hourly/ingest", methods=["POST"])
+def api_hourly_ingest():
+    """Per-hour sales for one day+channel (token-authed). Body: {token, day,
+    source, hours:[{hour,gross,net,orders}]}. Replaces that day+source."""
+    con = db()
+    d = request.get_json(force=True, silent=True) or {}
+    token = get_setting(con, "sales_token", "")
+    if not token or str(d.get("token", "")) != token:
+        return jsonify({"ok": False, "error": "bad token"}), 403
+    src = str(d.get("source", "")).lower().strip()
+    if src not in SALES_SOURCES:
+        return jsonify({"ok": False, "error": "unknown source"}), 400
+    day = str(d.get("day", "")).strip() or _today_key()
+    hours = d.get("hours") or []
+    now = int(time.time())
+    con.execute("DELETE FROM sales_hourly WHERE day=? AND source=?", (day, src))
+    n = 0
+    for h in hours:
+        try:
+            hr = int(h.get("hour"))
+        except Exception:
+            continue
+        if hr < 0 or hr > 23:
+            continue
+        con.execute("""INSERT OR REPLACE INTO sales_hourly(source,day,hour,gross,net,orders,updated)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (src, day, hr, float(h.get("gross") or 0), float(h.get("net") or 0),
+                     int(h.get("orders") or 0), now))
+        n += 1
+    con.commit()
+    return jsonify({"ok": True, "hours": n})
+
+@app.route("/api/sales/hourly")
+def api_hourly_read():
+    """Hourly breakdown for a day (default today): 0–23 buckets, per channel and
+    combined, for the Daily view's time-of-day chart."""
+    require_owner()
+    con = db()
+    day = (request.args.get("day") or _today_key()).strip()
+    rows = con.execute("SELECT source,hour,gross,net,orders FROM sales_hourly WHERE day=?", (day,)).fetchall()
+    combined = [{"hour": h, "net": 0.0, "gross": 0.0, "orders": 0} for h in range(24)]
+    per = {}
+    for r in rows:
+        hr = r["hour"]
+        combined[hr]["net"] += r["net"] or 0; combined[hr]["gross"] += r["gross"] or 0; combined[hr]["orders"] += r["orders"] or 0
+        ch = per.setdefault(r["source"], [{"hour": h, "net": 0.0, "orders": 0} for h in range(24)])
+        ch[hr]["net"] += r["net"] or 0; ch[hr]["orders"] += r["orders"] or 0
+    for c in combined:
+        c["net"] = round(c["net"], 2); c["gross"] = round(c["gross"], 2)
+    has = any(c["orders"] or c["net"] for c in combined)
+    peak = max(range(24), key=lambda h: combined[h]["net"]) if has else None
+    return jsonify({"day": day, "has": has, "combined": combined, "channels": per,
+                    "peak_hour": peak,
+                    "sources": [s for s in SALES_SOURCES if s in per]})
 
 def _norm_item(name):
     """Normalize an item name so the same dish lines up across channels."""
@@ -1868,15 +1942,34 @@ def admin_run_report():
         today = datetime.now(TZ()).date()
         mon = today - timedelta(days=today.weekday() + 7)
         ok, msg = send_weekly_sales_email(con, mon)
+        log_report(con, "weekly_sales", mon.isoformat() + " (manual)", ok, msg)
         if ok:
             set_setting(con, "last_weekly_sales_report", mon.isoformat()); con.commit()
         return jsonify({"ok": ok, "msg": msg, "range": mon.isoformat()})
     # hours (default)
     last_wk = shift_add_days(this_week_key(), -7)
     ok, msg = send_weekly_email(con, last_wk)
+    log_report(con, "weekly_hours", last_wk + " (manual)", ok, msg)
     if ok:
         set_setting(con, "last_report_week", last_wk); con.commit()
     return jsonify({"ok": ok, "msg": msg, "week": last_wk})
+
+@app.route("/api/admin/report_log")
+def admin_report_log():
+    require_admin()
+    con = db()
+    rows = con.execute("SELECT name,target,ok,msg,at FROM report_log ORDER BY id DESC LIMIT 40").fetchall()
+    NAMES = {"daily_hours": "Daily hours", "daily_sales": "Daily sales",
+             "weekly_hours": "Weekly hours", "weekly_sales": "Weekly sales",
+             "employee_stubs": "Pay stubs"}
+    out = []
+    for r in rows:
+        out.append({"name": NAMES.get(r["name"], r["name"]), "target": r["target"],
+                    "ok": bool(r["ok"]), "msg": r["msg"], "at": r["at"]})
+    return jsonify({"log": out,
+                    "recipient": get_setting(con, "report_email", ""),
+                    "cc_hours": get_setting(con, "report_cc", ""),
+                    "cc_sales": get_setting(con, "sales_report_cc", "")})
 
 @app.route("/api/admin/backup", methods=["POST"])
 def admin_backup():
@@ -2805,7 +2898,8 @@ def send_weekly_email(con, wk, test=False):
                              f'font:13px Arial;margin-bottom:12px">⚠ Your payroll workbook holds 10 employees per pay type. '
                              f'{" and ".join(bits)} employee(s) did not fit and are not in the attached file — '
                              'they are still in the hours table above. Tell me and I\'ll widen the workbook.</div>')
-            attachments.append((f"payroll_{wk}.xlsx", generate_payroll_xlsx(con, wk)))
+            xlsx = generate_payroll_xlsx(con, wk)
+            attachments.append((f"payroll_{wk}.xlsx", xlsx))
             gusto_url = get_setting(con, "gusto_url", "https://app.gusto.com/payrolls")
             gusto_link = (f'<div style="margin-top:6px"><a href="{gusto_url}" '
                           'style="color:#0a7d3c;font-weight:bold;text-decoration:none">▶ Run payroll in Gusto →</a></div>'
@@ -2814,8 +2908,17 @@ def send_weekly_email(con, wk, test=False):
                             'font:13px Arial;margin-bottom:12px">📎 Your payroll workbook for this week is attached — '
                             'open it, enter the tip pools on the Tips tab, and use the Gusto Inputs tab to run payroll.'
                             + gusto_link + '</div>')
+        except ImportError:
+            audit(con, "system", "payroll_attach_error", "openpyxl missing"); con.commit()
+            inner.insert(0, '<div style="background:#fdecea;border:1px solid #e2a19a;padding:8px 12px;border-radius:6px;'
+                            'font:13px Arial;margin-bottom:12px">⚠ The payroll workbook could not be attached because the '
+                            'spreadsheet library isn\'t installed on the tablet. In Termux run: '
+                            '<code>pip install openpyxl</code> — then this attachment will appear next time.</div>')
         except Exception as ex:
             audit(con, "system", "payroll_attach_error", str(ex)[:140]); con.commit()
+            inner.insert(0, '<div style="background:#fdecea;border:1px solid #e2a19a;padding:8px 12px;border-radius:6px;'
+                            f'font:13px Arial;margin-bottom:12px">⚠ The payroll workbook could not be attached ({str(ex)[:120]}). '
+                            'The hours table above is still complete.</div>')
     return _send(con, get_setting(con, "report_email"), subject, "".join(inner), "\n".join(text),
                  tag=("test " if test else "")+"weekly "+wk, attachments=(attachments or None),
                  cc=get_setting(con, "report_cc", ""))
@@ -3289,6 +3392,44 @@ def _daily_reached(now_min, sched_min):
     guard prevents duplicates."""
     return now_min >= sched_min
 
+def log_report(con, name, target, ok, msg):
+    """Record every send attempt so the owner can see what went out and why a
+    failure happened. Trimmed to the last 200 rows."""
+    try:
+        con.execute("INSERT INTO report_log(name,target,ok,msg,at) VALUES(?,?,?,?,?)",
+                    (name, target or "", 1 if ok else 0, (msg or "")[:200], int(time.time())))
+        con.execute("DELETE FROM report_log WHERE id NOT IN (SELECT id FROM report_log ORDER BY id DESC LIMIT 200)")
+        con.commit()
+    except Exception:
+        pass
+
+def report_sent_ok(con, name, target):
+    r = con.execute("SELECT 1 FROM report_log WHERE name=? AND target=? AND ok=1 LIMIT 1",
+                    (name, target)).fetchone()
+    return r is not None
+
+def _daily_catchup_days(con, name, marker_key, reached, now_date, back=3):
+    """Days (oldest first, max `back`) whose daily report still needs sending.
+    Uses the saved marker as a floor so it never re-sends old days or floods on
+    first run; `reached` says today's scheduled time has passed."""
+    last = get_setting(con, marker_key, "")
+    yday = now_date - timedelta(days=1)
+    try:
+        floor = datetime.strptime(last, "%Y-%m-%d").date() if last else yday
+    except Exception:
+        floor = yday
+    start = max(floor + timedelta(days=1) if last else yday, yday - timedelta(days=back - 1))
+    out = []
+    d = start
+    while d <= yday:
+        # yesterday only counts once today's send time has passed
+        if d == yday and not reached:
+            break
+        if not report_sent_ok(con, name, d.isoformat()):
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
 def _weekly_reached(now, sched_day, sched_min):
     """True from the scheduled time on the scheduled weekday, and on every later day
     of that week — so a weekly report that missed its morning window still sends the
@@ -3316,44 +3457,51 @@ def scheduler_loop():
                     auto_clockout(con); make_backup(); prune_photos(con)
                     set_setting(con, "last_maint", tag); con.commit()
 
-            if get_setting(con, "daily_report") == "1" and _due(now_min, gi("daily_report_hour", 7) * 60 + gi("daily_report_min", 40)):
-                yesterday = (now.date() - timedelta(days=1))
-                if get_setting(con, "last_daily_report") != yesterday.isoformat():
-                    ok, _ = send_daily_email(con, yesterday)
-                    if ok:
-                        set_setting(con, "last_daily_report", yesterday.isoformat()); con.commit()
-
-            # Lock completed days so history stays accurate, then send the sales digest.
+            # Lock completed days so history stays accurate before any digest.
             finalize_past_days(con)
-            if get_setting(con, "daily_sales_report") == "1" and _daily_reached(now_min, gi("daily_sales_hour", 8) * 60 + gi("daily_sales_min", 10)):
-                yday = (now.date() - timedelta(days=1))
-                if get_setting(con, "last_daily_sales_report") != yday.isoformat():
-                    ok, _ = send_daily_sales_email(con, yday)
-                    if ok:
-                        set_setting(con, "last_daily_sales_report", yday.isoformat()); con.commit()
 
-            # Weekly hours — fire once the scheduled Monday time passes, and keep
-            # retrying all week until it actually goes out (survives a tablet that
-            # was asleep/off during the morning window).
-            if _weekly_reached(now, gi("report_day", 0), gi("report_hour", 7) * 60 + gi("report_min", 50)):
+            # --- Daily hours report (catches up the last few missed days) ---
+            if get_setting(con, "daily_report") == "1":
+                reached = _daily_reached(now_min, gi("daily_report_hour", 7) * 60 + gi("daily_report_min", 40))
+                for d in _daily_catchup_days(con, "daily_hours", "last_daily_report", reached, now.date()):
+                    ok, msg = send_daily_email(con, d)
+                    log_report(con, "daily_hours", d.isoformat(), ok, msg)
+                    if ok:
+                        set_setting(con, "last_daily_report", d.isoformat()); con.commit()
+
+            # --- Daily sales report (catches up the last few missed days) ---
+            if get_setting(con, "daily_sales_report") == "1":
+                reached = _daily_reached(now_min, gi("daily_sales_hour", 8) * 60 + gi("daily_sales_min", 10))
+                for d in _daily_catchup_days(con, "daily_sales", "last_daily_sales_report", reached, now.date()):
+                    ok, msg = send_daily_sales_email(con, d)
+                    log_report(con, "daily_sales", d.isoformat(), ok, msg)
+                    if ok:
+                        set_setting(con, "last_daily_sales_report", d.isoformat()); con.commit()
+
+            # --- Weekly hours (toggleable; self-heals all week until it sends) ---
+            if get_setting(con, "weekly_hours_report", "1") == "1" and _weekly_reached(now, gi("report_day", 0), gi("report_hour", 7) * 60 + gi("report_min", 50)):
                 last_wk = shift_add_days(this_week_key(), -7)
                 if get_setting(con, "last_report_week") != last_wk:
-                    ok, _ = send_weekly_email(con, last_wk)
+                    ok, msg = send_weekly_email(con, last_wk)
+                    log_report(con, "weekly_hours", last_wk, ok, msg)
                     if ok:
                         set_setting(con, "last_report_week", last_wk); con.commit()
 
-            # Weekly sales recap (Mon–Sun), self-healing the same way.
+            # --- Weekly sales recap (Mon–Sun), self-healing the same way ---
             if get_setting(con, "weekly_sales_report") == "1" and _weekly_reached(now, gi("weekly_sales_day", 0), gi("weekly_sales_hour", 8) * 60 + gi("weekly_sales_min", 30)):
                 last_mon = now.date() - timedelta(days=now.weekday() + 7)
                 if get_setting(con, "last_weekly_sales_report") != last_mon.isoformat():
-                    ok, _ = send_weekly_sales_email(con, last_mon)
+                    ok, msg = send_weekly_sales_email(con, last_mon)
+                    log_report(con, "weekly_sales", last_mon.isoformat(), ok, msg)
                     if ok:
                         set_setting(con, "last_weekly_sales_report", last_mon.isoformat()); con.commit()
 
+            # --- Employee pay stubs ---
             if get_setting(con, "employee_reports") == "1" and _weekly_reached(now, gi("payroll_day", 2), gi("payroll_hour", 8) * 60 + gi("payroll_min", 5)):
                 last_wk = shift_add_days(this_week_key(), -7)
                 if get_setting(con, "last_payroll_week") != last_wk:
-                    ok, _ = send_employee_weekly(con, last_wk)
+                    ok, msg = send_employee_weekly(con, last_wk)
+                    log_report(con, "employee_stubs", last_wk, ok, msg)
                     if ok:
                         set_setting(con, "last_payroll_week", last_wk); con.commit()
 

@@ -13,6 +13,11 @@
     if(p===null) return '<span class="flatc">— no prior</span>';
     var up=p>=0; return '<span class="'+(up?"up":"down")+'">'+(up?"▲":"▼")+" "+Math.abs(Math.round(p))+'%</span>';
   }
+  function pchip(cur,base){
+    var p=pct(cur,base);
+    if(p===null) return '<span class="pdelta flat">·</span>';
+    var up=p>=0; return '<span class="pdelta '+(up?"up":"down")+'">'+(up?"▲":"▼")+Math.abs(Math.round(p))+'%</span>';
+  }
 
   function D(iso){ return new Date(iso+"T12:00:00"); }
   function iso(dt){ return dt.getFullYear()+"-"+("0"+(dt.getMonth()+1)).slice(-2)+"-"+("0"+dt.getDate()).slice(-2); }
@@ -23,45 +28,70 @@
   var WDFULL=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
   var MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   var MONFULL=["January","February","March","April","May","June","July","August","September","October","November","December"];
+  function hourLabel(h){ var ap=h<12?"a":"p"; var hh=h%12; if(hh===0)hh=12; return hh+ap; }
 
   var mode="day", anchor=null, TODAY=null, histCache=null;
 
-  // ===== charts =====
-  function cumulative(nets, cutLen){
-    // running total; indices >= cutLen -> null (not yet reached)
-    var out=[], run=0;
-    for(var i=0;i<nets.length;i++){ if(cutLen!=null && i>=cutLen){ out.push(null); } else { run+=(nets[i]||0); out.push(run); } }
-    return out;
+  // ===== interactive chart registry =====
+  var CHARTS = {}, chartSeq = 0;
+  // payload: {labels:[], series:[{name,color,vals:[]|null]}], fmt:'money'|'int', x:'idx'}
+  function chartHTML(payload){
+    var id = "ic" + (++chartSeq);
+    CHARTS[id] = payload;
+    var legend = payload.series.filter(function(s){return s.name;}).map(function(s){
+      return '<span><i style="background:'+s.color+(s.dash?';opacity:.9':'')+'"></i>'+esc(s.name)+'</span>';
+    }).join('');
+    return '<div class="ic" id="'+id+'"><div class="ictip"></div><svg></svg></div>'+
+           (legend?'<div class="clegend">'+legend+'</div>':'');
   }
-  function svgDualLine(a, b, labels, aLab, bLab){
-    var W=324,H=150,padT=12,padB=22,padL=6,padR=6,n=Math.max(a.length,b.length);
-    var all=a.concat(b).filter(function(v){return v!=null;});
+  function drawChart(id){
+    var el=document.getElementById(id); if(!el) return; var p=CHARTS[id]; if(!p) return;
+    var svg=el.querySelector("svg"), tip=el.querySelector(".ictip");
+    var W=el.clientWidth||324, H=p.h||150, padT=12,padB=22,padL=8,padR=8;
+    var n=p.labels.length, innerW=W-padL-padR, innerH=H-padT-padB;
+    var all=[]; p.series.forEach(function(s){ s.vals.forEach(function(v){ if(v!=null) all.push(v); }); });
     var mx=Math.max.apply(null, all.concat([1]));
-    var innerH=H-padT-padB, innerW=W-padL-padR;
-    function X(i){ return n<=1?padL:padL+i*(innerW/(n-1)); }
+    function X(i){ return n<=1?padL+innerW/2:padL+i*(innerW/(n-1)); }
     function Y(v){ return padT+innerH-(v/mx*innerH); }
-    function path(arr,close){
-      var d="",started=false,firstX=0,lastX=0,lastDef=-1;
-      for(var i=0;i<arr.length;i++){ if(arr[i]==null) continue; var x=X(i),y=Y(arr[i]);
-        if(!started){d+="M "+x.toFixed(1)+" "+y.toFixed(1)+" ";started=true;firstX=x;} else {d+="L "+x.toFixed(1)+" "+y.toFixed(1)+" ";}
-        lastX=x; lastDef=i; }
-      if(close && started){ d+="L "+lastX.toFixed(1)+" "+(padT+innerH).toFixed(1)+" L "+firstX.toFixed(1)+" "+(padT+innerH).toFixed(1)+" Z"; }
-      return {d:d,lastX:lastX,lastDef:lastDef};
-    }
-    var pa=path(a,false), paF=path(a,true), pb=path(b,false);
-    var s='<svg class="chart" viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg" style="height:150px">';
-    s+='<defs><linearGradient id="dg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="'+GOLD+'" stop-opacity=".30"/><stop offset="1" stop-color="'+GOLD+'" stop-opacity="0"/></linearGradient></defs>';
-    if(paF.d) s+='<path d="'+paF.d+'" fill="url(#dg)"/>';
-    if(pb.d) s+='<path d="'+pb.d+'" fill="none" stroke="'+LAST+'" stroke-width="2" stroke-dasharray="5 4" stroke-linejoin="round"/>';
-    if(pa.d) s+='<path d="'+pa.d+'" fill="none" stroke="'+GOLD+'" stroke-width="2.6" stroke-linejoin="round"/>';
-    if(pa.lastDef>=0 && a[pa.lastDef]!=null){ s+='<circle cx="'+X(pa.lastDef).toFixed(1)+'" cy="'+Y(a[pa.lastDef]).toFixed(1)+'" r="3.4" fill="#f4c66a"/>'; }
-    var step=Math.max(1,Math.ceil(n/6));
-    for(var j=0;j<n;j+=step){ if(labels[j]==null) continue; s+='<text x="'+X(j).toFixed(1)+'" y="'+(H-6)+'" text-anchor="middle" font-size="10" fill="#8a8072" font-family="IBM Plex Sans,sans-serif">'+esc(labels[j])+'</text>'; }
+    var s='<svg viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'" xmlns="http://www.w3.org/2000/svg">';
+    s+='<defs><linearGradient id="g'+id+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="'+GOLD+'" stop-opacity=".28"/><stop offset="1" stop-color="'+GOLD+'" stop-opacity="0"/></linearGradient></defs>';
+    // area under the first (primary) series
+    p.series.forEach(function(ser,si){
+      var pts=ser.vals, d="",started=false,fx=0,lx=0;
+      for(var i=0;i<pts.length;i++){ if(pts[i]==null) continue; var x=X(i),y=Y(pts[i]);
+        d+=(started?"L":"M")+" "+x.toFixed(1)+" "+y.toFixed(1)+" "; if(!started){fx=x;started=true;} lx=x; }
+      if(si===0 && d){ s+='<path d="'+d+'L '+lx.toFixed(1)+' '+(padT+innerH)+' L '+fx.toFixed(1)+' '+(padT+innerH)+' Z" fill="url(#g'+id+')"/>'; }
+      if(d){ s+='<path d="'+d+'" fill="none" stroke="'+ser.color+'" stroke-width="'+(si===0?2.6:2)+'"'+(ser.dash?' stroke-dasharray="5 4"':'')+' stroke-linejoin="round"/>'; }
+    });
+    // dots on primary
+    var prim=p.series[0];
+    for(var i=0;i<prim.vals.length;i++){ if(prim.vals[i]==null) continue; s+='<circle cx="'+X(i).toFixed(1)+'" cy="'+Y(prim.vals[i]).toFixed(1)+'" r="2.4" fill="'+prim.color+'"/>'; }
+    // x labels
+    var step=Math.max(1,Math.ceil(n/(p.denseX?12:6)));
+    for(var j=0;j<n;j+=step){ if(p.labels[j]==null) continue; s+='<text x="'+X(j).toFixed(1)+'" y="'+(H-6)+'" text-anchor="middle" font-size="10" fill="#8a8072" font-family="IBM Plex Sans,sans-serif">'+esc(p.labels[j])+'</text>'; }
+    s+='<line class="icguide" x1="0" y1="'+padT+'" x2="0" y2="'+(padT+innerH)+'" stroke="#5a5347" stroke-width="1" opacity="0"/>';
     s+='</svg>';
-    s+='<div class="clegend"><span><i style="background:'+GOLD+'"></i>'+esc(aLab)+'</span><span><i class="dash"></i>'+esc(bLab)+'</span></div>';
-    return s;
+    svg.outerHTML=s; svg=el.querySelector("svg");
+    var guide=svg.querySelector(".icguide");
+    function fmt(v){ return p.fmt==="int"? num(v) : money(v); }
+    function show(clientX){
+      var r=svg.getBoundingClientRect(); var rel=(clientX-r.left)/r.width*W;
+      var i=Math.round((rel-padL)/(innerW/(Math.max(1,n-1)))); i=Math.max(0,Math.min(n-1,i));
+      guide.setAttribute("x1",X(i)); guide.setAttribute("x2",X(i)); guide.setAttribute("opacity","1");
+      var rows=p.series.map(function(ser){ var v=ser.vals[i]; return '<div style="display:flex;gap:8px;justify-content:space-between"><span style="color:'+ser.color+'">'+esc(ser.name||"")+'</span><b>'+(v==null?"—":fmt(v))+'</b></div>'; }).join('');
+      tip.innerHTML='<div style="color:#b7ad9c;margin-bottom:2px">'+esc(p.full?p.full[i]:p.labels[i])+'</div>'+rows;
+      var tx=X(i)/W*r.width; tip.style.left=Math.max(40,Math.min(r.width-40,tx))+"px"; tip.style.top="0px"; tip.style.opacity="1";
+    }
+    function hide(){ guide.setAttribute("opacity","0"); tip.style.opacity="0"; }
+    svg.addEventListener("mousemove",function(e){ show(e.clientX); });
+    svg.addEventListener("mouseleave",hide);
+    svg.addEventListener("touchstart",function(e){ if(e.touches[0]) show(e.touches[0].clientX); },{passive:true});
+    svg.addEventListener("touchmove",function(e){ if(e.touches[0]) show(e.touches[0].clientX); },{passive:true});
+    svg.addEventListener("touchend",hide);
   }
-  function rankedBars(items){ // [{label, v, hot}]
+  function wireCharts(){ Object.keys(CHARTS).forEach(drawChart); }
+
+  function rankedBars(items){
     var mx=items.reduce(function(m,x){return Math.max(m,x.v);},0)||1, h="";
     items.forEach(function(x){
       h+='<div class="rk'+(x.hot?" hot":"")+'"><div class="rkn">'+esc(x.label)+'</div>'+
@@ -71,21 +101,21 @@
     return h;
   }
 
-  // ===== data =====
   async function fetchRange(start,end){
     var r=await fetch("/api/sales/range?start="+start+"&end="+end,{credentials:"same-origin"});
     if(r.status===401){ location.href="/owner/login"; throw 0; }
-    if(!r.ok) throw 0;
-    return r.json();
+    if(!r.ok) throw 0; return r.json();
+  }
+  async function fetchHourly(day){
+    try{ var r=await fetch("/api/sales/hourly?day="+day,{credentials:"same-origin"}); if(r.ok) return r.json(); }catch(e){}
+    return null;
   }
   async function ensureHist(){
     if(histCache) return histCache;
-    try{ var r=await fetch("/api/sales/history?days=120",{credentials:"same-origin"}); if(r.ok){ histCache=await r.json(); } }catch(e){}
+    try{ var r=await fetch("/api/sales/history?days=120",{credentials:"same-origin"}); if(r.ok) histCache=await r.json(); }catch(e){}
     return histCache;
   }
-  async function boot(){
-    var b=await fetchRange(iso(new Date()), iso(new Date())); TODAY=b.today;
-  }
+  async function boot(){ var b=await fetchRange(iso(new Date()), iso(new Date())); TODAY=b.today; }
 
   function modeSeg(){
     return '<div class="modeseg" id="modeseg">'+
@@ -100,27 +130,28 @@
   }
 
   async function load(){
+    CHARTS={};
     if(!anchor){ try{ await boot(); anchor=D(TODAY); }catch(e){ if(e!==0) pane.innerHTML='<div class="loading">Couldn\'t load.</div>'; return; } }
     try{
       if(mode==="day") await renderDay();
       else if(mode==="week") await renderWeek();
       else await renderMonth();
-    }catch(e){ if(e!==0) pane.innerHTML='<div class="loading">Couldn\'t load.</div>'; }
-    wireSales();
+    }catch(e){ if(e!==0) pane.innerHTML='<div class="loading">Couldn\'t load.</div>'; return; }
+    wireSales(); wireCharts();
   }
 
   // ---------- DAILY ----------
   async function renderDay(){
     var day=clampToday(anchor), dk=iso(day), isToday=(dk===TODAY);
-    var mon=mondayOf(day), wtdEnd=dk;
-    var m1=new Date(day.getFullYear(),day.getMonth(),1,12), mtdEnd=dk;
+    var mon=mondayOf(day);
+    var m1=new Date(day.getFullYear(),day.getMonth(),1,12);
     var lm1=new Date(day.getFullYear(),day.getMonth()-1,1,12);
     var lmSame=new Date(day.getFullYear(),day.getMonth()-1,day.getDate(),12);
     var lmEnd=new Date(day.getFullYear(),day.getMonth(),0,12); if(lmSame>lmEnd) lmSame=lmEnd;
-    // fetches
-    var wtd=await fetchRange(iso(mon), wtdEnd);          // this week Mon..day (+prev=last week same span)
-    var mtd=await fetchRange(iso(m1), mtdEnd);
+    var wtd=await fetchRange(iso(mon), dk);
+    var mtd=await fetchRange(iso(m1), dk);
     var lmtd=await fetchRange(iso(lm1), iso(lmSame));
+    var hourly=await fetchHourly(dk);
     await ensureHist();
 
     var curDays=(wtd.cur&&wtd.cur.days)||[], prevDays=(wtd.prev&&wtd.prev.days)||[];
@@ -128,33 +159,35 @@
     var sameLastWk=(prevDays[prevDays.length-1]||{net:0}).net;
     var wtdNet=(wtd.cur&&wtd.cur.total.net)||0, lastWtdNet=(wtd.prev&&wtd.prev.total.net)||0;
     var mtdNet=(mtd.cur&&mtd.cur.total.net)||0, lastMtdNet=(lmtd.cur&&lmtd.cur.total.net)||0;
-
     var net=todayRow.net, gross=todayRow.gross, orders=todayRow.orders, aov=orders?gross/orders:0;
-    var dowName=WDFULL[(day.getDay()+6)%7];
 
     var html=modeSeg();
     html+=navBar(isToday?"Today":WD[(day.getDay()+6)%7]+", "+MON[day.getMonth()]+" "+day.getDate(),
                  isToday?("Live · "+MON[day.getMonth()]+" "+day.getDate()):"Daily sales", isToday);
-    // hero
     html+='<div class="card" style="background:#14110e;border:0;padding:20px">'+
       '<div class="sl" style="color:#d6a456;letter-spacing:.07em">Net sales'+(isToday?' · live':'')+'</div>'+
       '<div class="disp" style="font-size:40px;font-weight:800;margin:3px 0;line-height:1.05">'+money2(net)+'</div>'+
       '<div style="color:#b7ad9c;font-size:13px">'+money(gross)+' gross · '+num(orders)+' orders · '+money2(aov)+' avg order</div></div>';
-    // comparison tiles
     html+='<div class="cmp">'+
       cmpTile("vs last "+WD[(day.getDay()+6)%7], net, sameLastWk)+
       cmpTile("Week to date", wtdNet, lastWtdNet)+
       cmpTile("Month to date", mtdNet, lastMtdNet)+'</div>';
-    // cumulative comparison line: this week vs last week (Mon..day)
-    var aC=cumulative(curDays.map(function(x){return x.net;}), null);
-    var bC=cumulative(prevDays.map(function(x){return x.net;}), null);
-    var labs=curDays.map(function(x){return WD1[x.dow];});
-    html+='<div class="card"><h2>This week vs last — running total</h2>'+
-      svgDualLine(aC,bC,labs,"This week","Last week")+'</div>';
-    // today's channel breakdown (always open)
+
+    // time-of-day chart (the headline graph)
+    html+='<div class="card"><h2>'+(isToday?"Sales by hour — today":"Sales by hour")+'</h2>';
+    if(hourly && hourly.has){
+      var vals=hourly.combined.map(function(c){return c.net;});
+      var labs=hourly.combined.map(function(c,h){return (h%3===0)?hourLabel(h):null;});
+      var full=hourly.combined.map(function(c,h){return hourLabel(h)+" — "+num(c.orders)+" orders";});
+      html+=chartHTML({labels:labs, full:full, denseX:true, series:[{name:"Net",color:GOLD,vals:vals}], fmt:"money"});
+      if(hourly.peak_hour!=null) html+='<div class="hrpeak">Busiest hour so far: <b style="color:#e7ddcd">'+hourLabel(hourly.peak_hour)+'–'+hourLabel((hourly.peak_hour+1)%24)+'</b></div>';
+    } else {
+      html+='<div class="note" style="padding:14px 0">Building today\'s hourly curve from the live feed — it fills in through the day as orders come in.</div>';
+    }
+    html+='</div>';
+
     html+='<div class="card"><h2>'+(isToday?"Today":"That day")+' by channel</h2><div style="margin-top:2px">'+dayChannels(todayRow)+'</div></div>';
 
-    // recent days (most recent first)
     if(histCache&&histCache.days){
       var recent=histCache.days.filter(function(x){return x.day<dk;}).slice(0,7);
       if(recent.length){
@@ -199,8 +232,7 @@
   async function renderWeek(){
     var mon=mondayOf(anchor), sun=addDays(mon,6);
     var fetchEnd=iso(sun)>TODAY?TODAY:iso(sun);
-    var data=await fetchRange(iso(mon), fetchEnd);
-    await ensureHist();
+    var data=await fetchRange(iso(mon), fetchEnd); await ensureHist();
     var days=(data.cur&&data.cur.days)||[], tot=(data.cur&&data.cur.total)||{net:0,orders:0,active_days:0};
     var ptot=(data.prev&&data.prev.total)||{net:0,orders:0}, prevDays=(data.prev&&data.prev.days)||[];
     var isThis=mondayOf(D(TODAY)).getTime()===mon.getTime();
@@ -211,15 +243,14 @@
     html+=navBar(lab, isThis?"This week · Mon–Sun":"Week · Mon–Sun", isThis);
     html+=strip([["Week net",money(tot.net),deltaHTML(tot.net,ptot.net)],["Orders",num(tot.orders),deltaHTML(tot.orders,ptot.orders)],["Avg / day",money(avg),""]]);
 
-    // cumulative comparison line
-    var cut=null; if(isThis){ for(var i=0;i<days.length;i++){ if(days[i].day===TODAY){ cut=i+1; break; } } }
-    var aC=cumulative(days.map(function(x){return x.net;}), cut);
-    var bC=cumulative(prevDays.map(function(x){return x.net;}), null);
-    html+='<div class="card"><h2>This week vs last — running total</h2>'+svgDualLine(aC,bC,WD1,"This week","Last week")+'</div>';
+    // interactive actual daily net, this week vs last
+    var a=[],b=[],full=[];
+    for(var i=0;i<7;i++){ a.push(days[i]?days[i].net:0); b.push(prevDays[i]?prevDays[i].net:0); full.push(WDFULL[i]); }
+    html+='<div class="card"><h2>Net by day — this week vs last</h2>'+
+      chartHTML({labels:WD1,full:full,series:[{name:"This week",color:GOLD,vals:a},{name:"Last week",color:LAST,vals:b,dash:true}],fmt:"money"})+'</div>';
 
     html+=channelMix(data);
 
-    // days — MOST RECENT FIRST
     var best=null; days.forEach(function(x){ if(x.has&&(!best||x.net>best.net)) best=x; });
     html+='<div class="card" style="padding:14px 15px 6px"><h2 style="margin-bottom:4px">Day by day — newest first</h2></div>';
     days.slice().reverse().forEach(function(x){
@@ -241,7 +272,6 @@
     var mEnd=new Date(anchor.getFullYear(),anchor.getMonth()+1,0,12);
     var fetchEnd=iso(mEnd)>TODAY?TODAY:iso(mEnd);
     var data=await fetchRange(iso(m1), fetchEnd);
-    // last month full for the comparison line
     var lm1=new Date(anchor.getFullYear(),anchor.getMonth()-1,1,12);
     var lmEnd=new Date(anchor.getFullYear(),anchor.getMonth(),0,12);
     var lmData=await fetchRange(iso(lm1), iso(lmEnd));
@@ -250,7 +280,6 @@
     var days=(data.cur&&data.cur.days)||[], tot=(data.cur&&data.cur.total)||{net:0,orders:0,active_days:0};
     var lmDays=(lmData.cur&&lmData.cur.days)||[];
     var t=D(TODAY), isThis=(t.getMonth()===m1.getMonth()&&t.getFullYear()===m1.getFullYear());
-    // same-span last month total (up to same day index)
     var spanLen=days.length, lmSpanNet=0; for(var i=0;i<spanLen&&i<lmDays.length;i++) lmSpanNet+=lmDays[i].net;
     var avg=tot.active_days?tot.net/tot.active_days:0;
 
@@ -258,30 +287,26 @@
     html+=navBar(MONFULL[m1.getMonth()]+" "+m1.getFullYear(), isThis?"This month":"Full month", isThis);
     html+=strip([["Month net",money(tot.net),deltaHTML(tot.net,lmSpanNet)],["Orders",num(tot.orders),""],["Avg / day",money(avg),""]]);
 
-    // cumulative this month vs last month (by day-of-month)
-    var cut=null; if(isThis){ for(var k=0;k<days.length;k++){ if(days[k].day===TODAY){ cut=k+1; break; } } }
-    var aC=cumulative(days.map(function(x){return x.net;}), cut);
-    var bC=cumulative(lmDays.map(function(x){return x.net;}), null);
-    var labs=[]; var L=Math.max(days.length,lmDays.length); for(var q=0;q<L;q++) labs.push(String(q+1));
-    html+='<div class="card"><h2>This month vs last — running total</h2>'+svgDualLine(aC,bC,labs,MON[m1.getMonth()],MON[lm1.getMonth()])+
+    // interactive actual daily net, this month vs last (aligned by day-of-month)
+    var L=Math.max(days.length,lmDays.length), a=[],b=[],labs=[],full=[];
+    for(var q=0;q<L;q++){ a.push(days[q]?days[q].net:null); b.push(lmDays[q]?lmDays[q].net:null); labs.push(String(q+1)); full.push("Day "+(q+1)); }
+    html+='<div class="card"><h2>Net by day — '+esc(MON[m1.getMonth()])+' vs '+esc(MON[lm1.getMonth()])+'</h2>'+
+      chartHTML({labels:labs,full:full,denseX:true,series:[{name:MON[m1.getMonth()],color:GOLD,vals:a},{name:MON[lm1.getMonth()],color:LAST,vals:b,dash:true}],fmt:"money"})+
       '<div class="note" style="padding-top:8px">Same-span last month: <b style="color:#e7ddcd">'+money(lmSpanNet)+'</b> · '+deltaHTML(tot.net,lmSpanNet)+' so far.</div></div>';
 
-    // busiest weekday (ranked horizontal, from 120-day history)
     if(histCache&&histCache.days){
       var sums=[0,0,0,0,0,0,0], cnts=[0,0,0,0,0,0,0];
       histCache.days.forEach(function(x){ if(x.net>0&&!x.is_today){ var wd=(D(x.day).getDay()+6)%7; sums[wd]+=x.net; cnts[wd]++; } });
       var avgs=sums.map(function(s,i){return cnts[i]?s/cnts[i]:0;});
       if(avgs.some(function(v){return v>0;})){
         var bi=0; for(var z=1;z<7;z++) if(avgs[z]>avgs[bi]) bi=z;
-        var items=avgs.map(function(v,i){return {label:WD[i],v:v,hot:i===bi};});
-        html+='<div class="card"><h2>When you\'re busiest · avg net by weekday</h2>'+rankedBars(items)+
+        html+='<div class="card"><h2>Busiest weekdays · avg net</h2>'+rankedBars(avgs.map(function(v,i){return {label:WD[i],v:v,hot:i===bi};}))+
           '<div class="note" style="padding-top:6px">Busiest: <b style="color:#e7ddcd">'+WDFULL[bi]+'</b>. Last ~17 weeks.</div></div>';
       }
     }
 
     html+=channelMix(data);
 
-    // weeks — MOST RECENT FIRST, drill into week
     var wmap={};
     days.forEach(function(x){ var mk=iso(mondayOf(D(x.day))); (wmap[mk]=wmap[mk]||{mon:mk,net:0,orders:0,days:0}); wmap[mk].net+=x.net; wmap[mk].orders+=x.orders; if(x.has)wmap[mk].days++; });
     var weeks=Object.keys(wmap).sort().reverse().map(function(k){return wmap[k];});
@@ -309,10 +334,10 @@
     var mixTot=chans.reduce(function(s,c){return s+Math.max(0,c.net);},0);
     if(mixTot<=0) return '';
     var pch={}; ((data.prev&&data.prev.channels)||[]).forEach(function(c){pch[c.source]=c.net;});
-    var h='<div class="card"><h2>Channel mix</h2><div class="mix">';
+    var h='<div class="card"><h2>Channel mix — with change vs prior</h2><div class="mix">';
     chans.slice().sort(function(a,b){return b.net-a.net;}).forEach(function(c){
-      if(c.net<=0) return; var share=c.net/mixTot*100;
-      h+='<div class="mrow"><div class="ml"><span class="mk"><span class="mdot" style="background:'+(COL[c.source]||"#888")+'"></span>'+esc(c.label)+'</span>'+
+      if(c.net<=0 && !(pch[c.source]>0)) return; var share=c.net/mixTot*100;
+      h+='<div class="mrow"><div class="ml"><span class="mk"><span class="mdot" style="background:'+(COL[c.source]||"#888")+'"></span>'+esc(c.label)+pchip(c.net,pch[c.source])+'</span>'+
         '<span class="mv">'+money(c.net)+' · '+Math.round(share)+'%</span></div>'+
         '<div class="mtrack"><div class="mfill" style="width:'+Math.max(2,share)+'%;background:'+(COL[c.source]||"#888")+'"></div></div></div>';
     });
@@ -322,13 +347,12 @@
     return '<button class="btn" id="mailDaily">✉ Email yesterday\'s sales report</button>'+
       '<button class="btn" id="mailWeekly">✉ Email last week\'s recap</button>'+
       '<div class="note">Today is live from your dashboards; past days lock once closed. '+
-      (m==="month"?'Tap a week to open it, then a day for channels.':m==="week"?'Tap a day for the channel breakdown.':'Use ‹ › to move between days.')+'</div>';
+      (m==="month"?'Tap a week to open it, then a day for channels.':m==="week"?'Tap a day for the channel breakdown.':'Drag across a graph to see any point. Use ‹ › to move between days.')+'</div>';
   }
 
   function wireSales(){
     var ms=document.getElementById("modeseg");
-    if(ms) ms.addEventListener("click",function(e){ var b=e.target.closest("button"); if(!b)return; var m=b.getAttribute("data-m"); if(m===mode)return;
-      mode=m; open={}; if(m==="day") anchor=D(TODAY); load(); });
+    if(ms) ms.addEventListener("click",function(e){ var b=e.target.closest("button"); if(!b)return; var m=b.getAttribute("data-m"); if(m===mode)return; mode=m; open={}; if(m==="day") anchor=D(TODAY); load(); });
     var pv=document.getElementById("navPrev"), nx=document.getElementById("navNext");
     if(pv) pv.onclick=function(){ anchor=(mode==="day")?addDays(anchor,-1):(mode==="week")?addDays(anchor,-7):new Date(anchor.getFullYear(),anchor.getMonth()-1,15,12); open={}; load(); };
     if(nx) nx.onclick=function(){ if(nx.disabled)return; anchor=(mode==="day")?addDays(anchor,1):(mode==="week")?addDays(anchor,7):new Date(anchor.getFullYear(),anchor.getMonth()+1,15,12); open={}; load(); };
@@ -344,7 +368,7 @@
       mw.disabled=false; mw.textContent=o; };
   }
 
-  // ---- Items tab (unchanged) ----
+  // ---- Items tab ----
   var itemsPeriod="today", itemsLoaded=false;
   var ICHLAB={pos:"POS",doordash:"DoorDash",ubereats:"Uber",grubhub:"Grubhub"};
   async function loadItems(){
@@ -382,6 +406,7 @@
     if(p==="items"&&!itemsLoaded){ itemsLoaded=true; loadItems(); }
   });
 
+  window.addEventListener("resize", function(){ wireCharts(); });
   load();
   setInterval(function(){ if(mode==="day" && anchor && TODAY && iso(clampToday(anchor))===TODAY && document.getElementById("pane-sales").classList.contains("on")) load(); }, 60000);
 })();

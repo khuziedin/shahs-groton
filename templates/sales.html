@@ -100,6 +100,15 @@
   .cmpc .cvv{font-size:19px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:5px;font-family:"Bricolage Grotesque",system-ui,sans-serif}
   .cmpc .cb{font-size:11px;color:#8a8072;margin-top:2px}
   .cmpc .cdl{font-size:12px;font-weight:800;margin-top:4px}
+  /* interactive chart */
+  .ic{position:relative;width:100%;touch-action:pan-y}
+  .ic svg{display:block;width:100%}
+  .ic .ictip{position:absolute;pointer-events:none;background:#000;border:1px solid #3a342c;border-radius:9px;padding:7px 9px;font-size:11.5px;color:#f4efe7;transform:translateX(-50%);white-space:nowrap;opacity:0;transition:opacity .08s;z-index:5;box-shadow:0 6px 18px rgba(0,0,0,.5)}
+  .ic .ictip b{font-size:13px}
+  .ic .icdot{fill:#f4c66a}
+  .pdelta{display:inline-block;font-size:11px;font-weight:800;margin-left:6px;vertical-align:middle}
+  .pdelta.up{color:#3fbf6f}.pdelta.down{color:#e2685a}.pdelta.flat{color:#8a8072}
+  .hrpeak{font-size:11.5px;color:#8a8072;padding-top:8px}
   /* ranked (busiest) */
   .rk{display:flex;align-items:center;gap:10px;margin:9px 0}
   .rk .rkn{width:34px;font-size:12.5px;color:#d7cdbd;font-weight:650;flex:none}
