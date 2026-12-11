@@ -69,23 +69,22 @@ async function build(){
 
   headerRow(w, d);
   w.addSpacer(2);
-  const net = w.addText(money(d.net)); net.font = Font.boldSystemFont(34); net.textColor = WHITE;
-  net.minimumScaleFactor = 0.6;
-  const sub = w.addText(d.orders + " orders · " + money(d.gross) + " gross");
-  sub.font = Font.systemFont(11); sub.textColor = MUT;
-
-  // trend line
-  const tr = w.addStack(); tr.spacing = 10;
-  const dy = tr.addText("vs yest " + deltaStr(d.net, d.yesterday_net)); dy.font = Font.systemFont(10);
-  dy.textColor = (d.net >= (d.yesterday_net||0)) ? new Color("#3fbf6f") : new Color("#e2685a");
-  const lw = tr.addText("vs last wk " + deltaStr(d.net, d.last_week_net)); lw.font = Font.systemFont(10);
-  lw.textColor = (d.net >= (d.last_week_net||0)) ? new Color("#3fbf6f") : new Color("#e2685a");
-
   const fam = config.widgetFamily || "medium";
   const staff = d.on_clock || [];
 
-  // channel rows (medium/large only — small gets just the total)
+  const net = w.addText(money(d.net)); net.font = Font.boldSystemFont(fam==="small"?30:34); net.textColor = WHITE;
+  net.minimumScaleFactor = 0.6;
+  const sub = w.addText(fam==="small" ? (d.orders + " orders") : (d.orders + " orders · " + money(d.gross) + " gross"));
+  sub.font = Font.systemFont(11); sub.textColor = MUT;
+
   if(fam !== "small"){
+    // medium/large: trend, channels, then who's on the clock
+    const tr = w.addStack(); tr.spacing = 10;
+    const dy = tr.addText("vs yest " + deltaStr(d.net, d.yesterday_net)); dy.font = Font.systemFont(10);
+    dy.textColor = (d.net >= (d.yesterday_net||0)) ? new Color("#3fbf6f") : new Color("#e2685a");
+    const lw = tr.addText("vs last wk " + deltaStr(d.net, d.last_week_net)); lw.font = Font.systemFont(10);
+    lw.textColor = (d.net >= (d.last_week_net||0)) ? new Color("#3fbf6f") : new Color("#e2685a");
+
     w.addSpacer(8);
     (d.channels||[]).filter(c=>c.net>0).sort((a,b)=>b.net-a.net).forEach(function(c){
       const row = w.addStack(); row.centerAlignContent(); row.spacing = 6;
@@ -95,10 +94,9 @@ async function build(){
       const vv = row.addText(money(c.net) + (c.orders?("  ·  "+c.orders):"")); vv.font = Font.systemFont(11); vv.textColor = MUT;
       w.addSpacer(3);
     });
-    // who's on the clock
     w.addSpacer(7);
     const oc = w.addStack(); oc.centerAlignContent(); oc.spacing = 5;
-    const g = oc.addText(staff.length ? "🟢" : "⚪"); g.font = Font.systemFont(9);
+    oc.addText(staff.length ? "🟢" : "⚪").font = Font.systemFont(9);
     const lab = oc.addText(staff.length ? "On the clock" : "No one clocked in");
     lab.font = Font.semiboldSystemFont(10); lab.textColor = staff.length ? new Color("#3fbf6f") : MUT;
     if(staff.length){
@@ -107,13 +105,24 @@ async function build(){
       const ns = w.addText(names); ns.font = Font.systemFont(10); ns.textColor = WHITE; ns.lineLimit = 2;
     }
   } else {
-    // small widget: compact on-clock count under the trend
-    w.addSpacer(6);
-    const oc = w.addText((staff.length ? "🟢 " + staff.length + " on the clock" : "⚪ No one on"));
-    oc.font = Font.systemFont(10); oc.textColor = staff.length ? new Color("#3fbf6f") : MUT;
+    // small: no comparison — just show who's on shift
+    w.addSpacer(8);
+    const hdr = w.addStack(); hdr.centerAlignContent(); hdr.spacing = 4;
+    hdr.addText(staff.length ? "🟢" : "⚪").font = Font.systemFont(9);
+    const lab = hdr.addText(staff.length ? "On shift" : "No one on shift");
+    lab.font = Font.semiboldSystemFont(10); lab.textColor = staff.length ? new Color("#3fbf6f") : MUT;
+    staff.slice(0,3).forEach(function(p){
+      const r = w.addStack(); r.spacing = 4;
+      const nm = r.addText(p.name.split(" ")[0]); nm.font = Font.systemFont(11); nm.textColor = WHITE;
+      r.addSpacer();
+      const tt = r.addText(dur(p.mins)); tt.font = Font.systemFont(10); tt.textColor = MUT;
+    });
+    if(staff.length > 3){ const mx = w.addText("+" + (staff.length-3) + " more"); mx.font = Font.systemFont(9); mx.textColor = MUT; }
   }
   w.addSpacer();
-  w.refreshAfterDate = new Date(Date.now() + 10*60*1000);  // ask iOS to refresh ~10 min
+  // Ask iOS to refresh often. iOS still throttles widgets (it won't update every
+  // second like the app), but this requests the soonest practical refresh.
+  w.refreshAfterDate = new Date(Date.now() + 60*1000);
   return w;
 }
 
