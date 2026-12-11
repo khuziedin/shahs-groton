@@ -590,7 +590,7 @@ def _public_gate():
         return
     p = request.path
     if (p == "/owner/login" or p.startswith("/static/")
-            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest", "/api/widget/summary")):
+            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest", "/api/widget/summary", "/api/widget/say")):
         # These carry their own token password (checked in the route), so the
         # live-sales watcher can post over the public URL without a cookie.
         return
@@ -919,6 +919,38 @@ def api_widget_summary():
                     "yesterday_net": day_net(y), "last_week_net": day_net(lw),
                     "on_clock": staff, "on_clock_count": len(staff)})
 
+@app.route("/api/widget/say")
+def api_widget_say():
+    """Plain-text, spoken-friendly summary for a one-step Siri Shortcut (works
+    hands-free on CarPlay). Same key as the widget."""
+    con = db()
+    key = ensure_widget_key(con)
+    if request.args.get("key", "") != key:
+        return app.response_class("Sorry, that key isn't valid.", mimetype="text/plain"), 403
+    day = _today_key()
+    rows = con.execute("SELECT net,orders FROM sales_live WHERE day=?", (day,)).fetchall()
+    net = round(sum((r["net"] or 0) for r in rows))
+    orders = sum((r["orders"] or 0) for r in rows)
+    y = (datetime.now(TZ()).date() - timedelta(days=7)).isoformat()
+    lw_net = round(sum((r["net"] or 0) for r in con.execute("SELECT net FROM sales_live WHERE day=?", (y,)).fetchall()))
+    onclock = con.execute("""SELECT e.name FROM punches p JOIN employees e ON e.id=p.emp_id
+                             WHERE p.clock_out IS NULL ORDER BY p.clock_in""").fetchall()
+    names = [r["name"].split(" ")[0] for r in onclock]
+    parts = ["Today's sales so far: ${:,} net".format(net),
+             "{} order{}".format(orders, "" if orders == 1 else "s")]
+    if lw_net:
+        d = net - lw_net
+        parts.append("that's ${:,} {} than this day last week".format(abs(d), "more" if d >= 0 else "less"))
+    say = ". ".join(parts) + ". "
+    if names:
+        if len(names) == 1:
+            say += names[0] + " is on the clock."
+        else:
+            say += "{} people on the clock: {}.".format(len(names), ", ".join(names))
+    else:
+        say += "No one is clocked in right now."
+    return app.response_class(say, mimetype="text/plain")
+
 @app.route("/api/widget/info")
 def api_widget_info():
     require_owner()
@@ -927,6 +959,7 @@ def api_widget_info():
     base = request.url_root.rstrip("/")
     return jsonify({"url": base + "/api/widget/summary?key=" + key,
                     "base": base, "key": key,
+                    "say_url": base + "/api/widget/say?key=" + key,
                     "script_url": base + "/static/shahs-widget.js"})
 
 @app.route("/api/push/test", methods=["POST"])

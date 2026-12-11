@@ -482,6 +482,20 @@
       widBox.appendChild(openScript);
       const note=el("p","muted small");note.style.marginTop="8px";note.innerHTML="Keep this URL private — anyone with it can see today's totals. iOS refreshes widgets on its own schedule (about every 10–20 min).";
       widBox.appendChild(note);
+
+      // CarPlay / Siri voice
+      const car=el("div");car.style.cssText="margin-top:16px;padding-top:14px;border-top:1px solid #2a241d";
+      const ch=el("div");ch.style.cssText="font:700 13px 'Bricolage Grotesque',system-ui,sans-serif;color:#e7ddcd;margin-bottom:4px";ch.textContent="🚗 Hear it in the car (CarPlay / Siri)";
+      car.appendChild(ch);
+      const csteps=el("ol");csteps.style.cssText="margin:4px 0 8px 18px;padding:0;font-size:12.5px;line-height:1.7;color:#cfc6b8";
+      csteps.innerHTML="<li>Open <b>Shortcuts</b> (built into iPhone) → <b>+</b> → Add Action.</li>"+
+        "<li>Add <b>Get Contents of URL</b> → paste the <b>Voice URL</b> below.</li>"+
+        "<li>Add <b>Speak Text</b> (feed it the URL contents).</li>"+
+        "<li>Name the shortcut <b>Shop Sales</b> and save.</li>"+
+        "<li>In the car, say <b>“Hey Siri, Shop Sales”</b> — it reads today's numbers out loud.</li>";
+      car.appendChild(csteps);
+      car.appendChild(copyRow("Voice URL (for the Get Contents of URL step)", w.say_url));
+      widBox.appendChild(car);
     })();
 
     const cpr=card("Payroll & rounding","Your payroll workbook attaches to the Monday email. Rounding applies ONLY to the emailed reports and payroll — the app always shows actual clock times.");
