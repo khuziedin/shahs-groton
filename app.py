@@ -297,6 +297,11 @@ def init_db():
         msg TEXT,
         at INTEGER DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS kiosk_synced(
+        cid TEXT PRIMARY KEY,         -- client event id, for idempotent offline replay
+        at INTEGER DEFAULT 0,
+        processed INTEGER DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS finance_expenses(
         category TEXT NOT NULL,
         day TEXT NOT NULL,
@@ -781,6 +786,38 @@ def notify_punch_async(name, action, ts):
 SW_JS = """
 self.addEventListener('install', function(e){ self.skipWaiting(); });
 self.addEventListener('activate', function(e){ e.waitUntil(self.clients.claim()); });
+
+// Cache the clock-in screen so it loads even if the brain is unreachable.
+// Network-first (always fresh when online), cache fallback when offline. Only the
+// kiosk shell is touched — every other request is left completely alone.
+var SHELL = 'shahs-kiosk-v1';
+self.addEventListener('fetch', function(event){
+  var req = event.request;
+  if (req.method !== 'GET') return;
+  var url;
+  try { url = new URL(req.url); } catch(e){ return; }
+  if (url.origin !== self.location.origin) return;
+  var isDoc = (req.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/kiosk'));
+  var isAsset = (url.pathname === '/static/kiosk.js' || url.pathname === '/static/style.css');
+  if (!isDoc && !isAsset) return;   // do not intercept anything else
+  event.respondWith(
+    fetch(req).then(function(resp){
+      if (resp && resp.ok) { var copy = resp.clone(); caches.open(SHELL).then(function(c){ c.put(req, copy); }); }
+      return resp;
+    }).catch(function(){
+      return caches.match(req).then(function(m){
+        if (m) return m;
+        if (isDoc) return caches.match('/') || caches.match('/kiosk');
+        return caches.open(SHELL).then(function(c){
+          return c.keys().then(function(keys){
+            for (var i=0;i<keys.length;i++){ if (keys[i].url.indexOf(url.pathname) !== -1) return c.match(keys[i]); }
+            return undefined;
+          });
+        });
+      });
+    })
+  );
+});
 self.addEventListener('push', function(event){
   // iOS drops the subscription if a push event ever finishes without showing a
   // notification, so we ALWAYS show one. We try to fetch the real text, but race
@@ -1725,6 +1762,46 @@ def api_punch():
         action = "in"
     notify_punch_async(emp["name"], action, now)
     return jsonify({"ok": True, "action": action, "name": emp["name"], "time": now})
+
+@app.route("/api/punch/sync", methods=["POST"])
+def api_punch_sync():
+    """Replay punches the kiosk recorded while it couldn't reach the server.
+    Each event {pin, at, cid} is applied in order with its ORIGINAL time, and
+    deduped by cid so a retry never double-punches."""
+    data = request.get_json(force=True, silent=True) or {}
+    events = data.get("events") or []
+    con = db()
+    results = []
+    # oldest first so clock-in/out alternation replays correctly
+    for ev in sorted(events, key=lambda e: e.get("at", 0)):
+        cid = str(ev.get("cid", "")).strip()
+        pin = str(ev.get("pin", "")).strip()
+        at = int(ev.get("at") or 0)
+        if not cid or not pin or not at:
+            results.append({"cid": cid, "ok": False, "error": "bad event"}); continue
+        if con.execute("SELECT 1 FROM kiosk_synced WHERE cid=?", (cid,)).fetchone():
+            results.append({"cid": cid, "ok": True, "dup": True}); continue
+        emp = con.execute("SELECT * FROM employees WHERE pin=? AND active=1", (pin,)).fetchone()
+        if not emp:
+            # record so we don't retry a bad PIN forever
+            con.execute("INSERT OR IGNORE INTO kiosk_synced(cid,at,processed) VALUES(?,?,1)", (cid, at))
+            con.commit()
+            results.append({"cid": cid, "ok": False, "error": "PIN not recognized"}); continue
+        openp = con.execute("SELECT * FROM punches WHERE emp_id=? AND clock_out IS NULL ORDER BY clock_in DESC",
+                            (emp["id"],)).fetchone()
+        if openp and at > (openp["clock_in"] or 0):
+            con.execute("UPDATE punches SET clock_out=? WHERE id=?", (at, openp["id"]))
+            audit(con, emp["name"], "clock_out", f"offline-sync punch {openp['id']}")
+            action = "out"
+        else:
+            con.execute("""INSERT INTO punches(emp_id,clock_in,clock_out,source,note,photo,created_at)
+                           VALUES(?,?,?,?,?,?,?)""", (emp["id"], at, None, "kiosk-offline", "", None, int(time.time())))
+            audit(con, emp["name"], "clock_in", "offline-sync")
+            action = "in"
+        con.execute("INSERT OR IGNORE INTO kiosk_synced(cid,at,processed) VALUES(?,?,1)", (cid, at))
+        con.commit()
+        results.append({"cid": cid, "ok": True, "action": action, "name": emp["name"]})
+    return jsonify({"ok": True, "results": results})
 
 def save_photo(emp_id, b64):
     try:

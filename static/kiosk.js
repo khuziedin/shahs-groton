@@ -17,7 +17,13 @@
       $("#storeName").textContent=(S.state.store||"Shah's Halal").split("—")[0].trim();
       if(S.mode==="pad")renderPad(); renderRoster();
       if(S.photoOn)initCam();
-    }catch(e){ $("#padCard").innerHTML='<div class="loading"><div style="font-size:30px">📡</div><div>Can\'t reach the time clock service. Make sure the app is running on this tablet.</div></div>'; }
+    }catch(e){
+      // Offline / brain unreachable: keep the PIN pad fully usable — punches are
+      // saved on this tablet and sync automatically when the connection returns.
+      if(S.mode==="pad") renderPad();
+      const m=$("#padmsg"); if(m){ m.textContent="Offline — clock-ins are saved and will sync automatically."; m.style.color="#b0893a"; }
+      updatePending();
+    }
   }
 
   /* ---- PIN pad ---- */
@@ -43,14 +49,52 @@
     if(S.pin.length<3)return;
     let photo=null;
     if(S.photoOn)photo=grab();
-    const res=await api("/api/punch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:S.pin,photo})});
+    const pin=S.pin;
+    let res;
+    try{
+      res=await api("/api/punch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin,photo})});
+    }catch(e){
+      // Can't reach the brain — record it on this device and sync when it's back.
+      queuePunch(pin); S.pin=""; showQueued(); return;
+    }
     if(!res.ok){
       const d=$("#pindisp"); if(d){d.classList.add("err");setTimeout(()=>d.classList.remove("err"),400);}
       const m=$("#padmsg"); if(m)m.textContent=res.error||"Not recognized — try again or see the manager.";
       S.pin=""; setTimeout(()=>{if(S.mode==="pad")renderPad();},500); return;
     }
     S.pin=""; showDone(res.name,res.action==="in");
-    load();
+    load(); flushQueue();
+  }
+
+  /* ---- offline punch queue (clock-in always works) ---- */
+  var QKEY="shahs_punch_queue";
+  function qget(){ try{ return JSON.parse(localStorage.getItem(QKEY)||"[]"); }catch(e){ return []; } }
+  function qset(a){ try{ localStorage.setItem(QKEY, JSON.stringify(a)); }catch(e){} }
+  function queuePunch(pin){
+    var a=qget();
+    a.push({pin:pin, at:Math.floor(Date.now()/1000),
+            cid:(Date.now().toString(36)+Math.random().toString(36).slice(2,8))});
+    qset(a);
+  }
+  var _flushing=false;
+  async function flushQueue(){
+    if(_flushing) return;
+    var a=qget(); if(!a.length){ updatePending(); return; }
+    _flushing=true;
+    try{
+      var r=await fetch("/api/punch/sync",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({events:a})});
+      if(r.ok){
+        var j=await r.json(); var done={};
+        (j.results||[]).forEach(function(x){ if(x.cid) done[x.cid]=true; });
+        qset(qget().filter(function(e){ return !done[e.cid]; }));
+      }
+    }catch(e){ /* still offline — keep the queue */ }
+    _flushing=false; updatePending();
+  }
+  function updatePending(){
+    var n=qget().length; var b=$("#pendingBadge");
+    if(b){ if(n){ b.style.display=""; b.textContent=n+" punch"+(n>1?"es":"")+" waiting to sync"; } else b.style.display="none"; }
   }
 
   function showDone(name,wasIn){
@@ -62,6 +106,15 @@
       +'</div><h2>'+(wasIn?"Clocked in":"Clocked out")+'</h2><p>'+name+" · "+hhmm(Date.now()/1000)+"</p>";
     c.appendChild(d);
     clearTimeout(S._t); S._t=setTimeout(()=>{S.mode="pad";renderPad();},3000);
+  }
+
+  function showQueued(){
+    S.mode="done"; const c=$("#padCard"); c.innerHTML="";
+    const d=el("div","done in");
+    d.innerHTML='<div class="ring"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="9"/></svg></div>'
+      +'<h2>Recorded</h2><p>Saved on this tablet — will sync automatically when the connection is back.</p>';
+    c.appendChild(d); updatePending();
+    clearTimeout(S._t); S._t=setTimeout(()=>{S.mode="pad";renderPad();},3200);
   }
 
   function renderRoster(){
@@ -103,8 +156,18 @@
     }}catch(e){}
   }
 
+  // Register the service worker so the clock-in screen loads even when the brain
+  // is unreachable (cached shell + the offline punch queue above).
+  if("serviceWorker" in navigator){
+    try{ navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(function(){}); }catch(e){}
+  }
+
   tick(); setInterval(tick,1000);
   setInterval(renderRoster,30000);     // refresh elapsed/roster
   setInterval(load,60000);             // re-sync from server each minute
+  // Offline-punch sync: on load, whenever the connection returns, and every 20s.
+  setInterval(flushQueue,20000);
+  window.addEventListener("online", flushQueue);
+  flushQueue();
   keepAwake(); load();
 })();
