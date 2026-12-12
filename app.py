@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Shah's Halal — Groton Time Clock"""
 
-import os, sys, subprocess, sqlite3, json, time, threading, csv, io, smtplib, ssl, shutil, secrets, hashlib, hmac, ipaddress
+import os, sys, subprocess, sqlite3, json, time, threading, csv, io, smtplib, ssl, shutil, secrets, hashlib, hmac, ipaddress, re
 import urllib.request, urllib.error, urllib.parse
 try:
     import creds as _creds
@@ -106,6 +106,7 @@ DEFAULT_SETTINGS = {
     "daily_sales_report": "1", "daily_sales_hour": "8", "daily_sales_min": "10",
     "last_daily_sales_report": "", "sales_report_cc": "",
     "weekly_hours_report": "1",
+    "reports_via_laptop": "1",
     "weekly_sales_report": "1", "weekly_sales_day": "0", "weekly_sales_hour": "8", "weekly_sales_min": "30",
     "last_weekly_sales_report": "",
     "employee_reports": "1", "payroll_day": "2", "payroll_hour": "8", "payroll_min": "5",
@@ -590,7 +591,7 @@ def _public_gate():
         return
     p = request.path
     if (p == "/owner/login" or p.startswith("/static/")
-            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest", "/api/widget/summary", "/api/widget/say")):
+            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest", "/api/widget/summary", "/api/widget/say", "/api/report/render", "/api/report/schedule")):
         # These carry their own token password (checked in the route), so the
         # live-sales watcher can post over the public URL without a cookie.
         return
@@ -962,6 +963,78 @@ def api_widget_info():
                     "say_url": base + "/api/widget/say?key=" + key,
                     "loader_url": base + "/static/shahs-widget-loader.js",
                     "script_url": base + "/static/shahs-widget.js"})
+
+def _report_target(con, kind):
+    """The date/week a report covers right now — same logic the scheduler used."""
+    today = datetime.now(TZ()).date()
+    if kind in ("daily_sales", "daily_hours"):
+        return (today - timedelta(days=1)).isoformat()
+    if kind == "weekly_sales":
+        return (today - timedelta(days=today.weekday() + 7)).isoformat()
+    if kind in ("weekly_hours", "pay_stubs"):
+        return shift_add_days(this_week_key(), -7)
+    return ""
+
+def _render_report(con, kind):
+    """Compose a report and capture the message(s) instead of sending. Returns a
+    list of {to,cc,subject,html,text,attachments}."""
+    _capture.buffer = []
+    try:
+        if kind == "daily_sales":
+            send_daily_sales_email(con, datetime.now(TZ()).date() - timedelta(days=1))
+        elif kind == "daily_hours":
+            send_daily_email(con, datetime.now(TZ()).date() - timedelta(days=1))
+        elif kind == "weekly_sales":
+            send_weekly_sales_email(con, datetime.now(TZ()).date() - timedelta(days=datetime.now(TZ()).date().weekday() + 7))
+        elif kind == "weekly_hours":
+            send_weekly_email(con, shift_add_days(this_week_key(), -7))
+        elif kind == "pay_stubs":
+            send_employee_weekly(con, shift_add_days(this_week_key(), -7))
+        msgs = list(_capture.buffer)
+    finally:
+        _capture.buffer = None
+    return msgs
+
+@app.route("/api/report/render")
+def api_report_render():
+    """Render a report to JSON (subject/html/text/attachments) for the laptop to
+    send. Authed with the same token the watcher posts sales with."""
+    con = db()
+    if request.args.get("key", "") != get_setting(con, "sales_token", ""):
+        return jsonify({"ok": False, "error": "bad token"}), 403
+    kind = (request.args.get("kind") or "").strip()
+    if kind not in ("daily_sales", "daily_hours", "weekly_sales", "weekly_hours", "pay_stubs"):
+        return jsonify({"ok": False, "error": "unknown kind"}), 400
+    try:
+        msgs = _render_report(con, kind)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)[:200]}), 500
+    return jsonify({"ok": True, "kind": kind, "target": _report_target(con, kind), "messages": msgs})
+
+@app.route("/api/report/schedule")
+def api_report_schedule():
+    """Tell the laptop which reports are on and when, so it can run the schedule."""
+    con = db()
+    if request.args.get("key", "") != get_setting(con, "sales_token", ""):
+        return jsonify({"ok": False, "error": "bad token"}), 403
+    def gi(k, d):
+        try: return int(get_setting(con, k, str(d)))
+        except Exception: return d
+    reports = [
+        {"kind": "daily_sales", "type": "daily", "enabled": get_setting(con, "daily_sales_report", "1") == "1",
+         "hour": gi("daily_sales_hour", 8), "min": gi("daily_sales_min", 10)},
+        {"kind": "daily_hours", "type": "daily", "enabled": get_setting(con, "daily_report", "1") == "1",
+         "hour": gi("daily_report_hour", 7), "min": gi("daily_report_min", 40)},
+        {"kind": "weekly_sales", "type": "weekly", "enabled": get_setting(con, "weekly_sales_report", "1") == "1",
+         "day": gi("weekly_sales_day", 0), "hour": gi("weekly_sales_hour", 8), "min": gi("weekly_sales_min", 30)},
+        {"kind": "weekly_hours", "type": "weekly", "enabled": get_setting(con, "weekly_hours_report", "1") == "1",
+         "day": gi("report_day", 0), "hour": gi("report_hour", 7), "min": gi("report_min", 50)},
+        {"kind": "pay_stubs", "type": "weekly", "enabled": get_setting(con, "employee_reports", "1") == "1",
+         "day": gi("payroll_day", 2), "hour": gi("payroll_hour", 8), "min": gi("payroll_min", 5)},
+    ]
+    now = datetime.now(TZ())
+    return jsonify({"ok": True, "now_iso": now.isoformat(), "weekday": now.weekday(),
+                    "today": _today_key(), "reports": reports})
 
 @app.route("/api/push/test", methods=["POST"])
 def api_push_test():
@@ -2859,11 +2932,25 @@ def _cc_list(to, cc):
         seen.append(p)
     return seen
 
+_capture = threading.local()
+
 def _send(con, to, subject, inner_html, text, tag="", attachments=None, cc=None):
     if not to:
         return False, "No recipient address."
     cc_arr = _cc_list(to, cc)
     cc = ", ".join(cc_arr) if cc_arr else None
+    # Capture mode: when a /api/report/render request is composing, grab the fully
+    # rendered message instead of sending it, so the laptop can deliver it.
+    buf = getattr(_capture, "buffer", None)
+    if buf is not None:
+        import base64 as _b64
+        buf.append({
+            "to": to, "cc": cc or "", "subject": subject,
+            "html": email_wrap(con, subject, inner_html), "text": text,
+            "attachments": [{"filename": fn, "b64": _b64.b64encode(data).decode()}
+                            for (fn, data) in (attachments or [])],
+        })
+        return True, "captured"
     method = get_setting(con, "email_method", "smtp")
     if method == "brevo":
         return _send_brevo(con, to, subject, inner_html, text, tag, attachments=attachments, cc=cc)
@@ -3601,8 +3688,12 @@ def scheduler_loop():
             # Lock completed days so history stays accurate before any digest.
             finalize_past_days(con)
 
+            # When the always-on laptop owns delivery, the tablet renders reports on
+            # demand (/api/report/render) but does not send them itself.
+            via_laptop = get_setting(con, "reports_via_laptop", "1") == "1"
+
             # --- Daily hours report (catches up the last few missed days) ---
-            if get_setting(con, "daily_report") == "1":
+            if not via_laptop and get_setting(con, "daily_report") == "1":
                 reached = _daily_reached(now_min, gi("daily_report_hour", 7) * 60 + gi("daily_report_min", 40))
                 for d in _daily_catchup_days(con, "daily_hours", "last_daily_report", reached, now.date()):
                     ok, msg = send_daily_email(con, d)
@@ -3611,7 +3702,7 @@ def scheduler_loop():
                         set_setting(con, "last_daily_report", d.isoformat()); con.commit()
 
             # --- Daily sales report (catches up the last few missed days) ---
-            if get_setting(con, "daily_sales_report") == "1":
+            if not via_laptop and get_setting(con, "daily_sales_report") == "1":
                 reached = _daily_reached(now_min, gi("daily_sales_hour", 8) * 60 + gi("daily_sales_min", 10))
                 for d in _daily_catchup_days(con, "daily_sales", "last_daily_sales_report", reached, now.date()):
                     ok, msg = send_daily_sales_email(con, d)
@@ -3620,7 +3711,7 @@ def scheduler_loop():
                         set_setting(con, "last_daily_sales_report", d.isoformat()); con.commit()
 
             # --- Weekly hours (toggleable; self-heals all week until it sends) ---
-            if get_setting(con, "weekly_hours_report", "1") == "1" and _weekly_reached(now, gi("report_day", 0), gi("report_hour", 7) * 60 + gi("report_min", 50)):
+            if not via_laptop and get_setting(con, "weekly_hours_report", "1") == "1" and _weekly_reached(now, gi("report_day", 0), gi("report_hour", 7) * 60 + gi("report_min", 50)):
                 last_wk = shift_add_days(this_week_key(), -7)
                 if get_setting(con, "last_report_week") != last_wk:
                     ok, msg = send_weekly_email(con, last_wk)
@@ -3629,7 +3720,7 @@ def scheduler_loop():
                         set_setting(con, "last_report_week", last_wk); con.commit()
 
             # --- Weekly sales recap (Mon–Sun), self-healing the same way ---
-            if get_setting(con, "weekly_sales_report") == "1" and _weekly_reached(now, gi("weekly_sales_day", 0), gi("weekly_sales_hour", 8) * 60 + gi("weekly_sales_min", 30)):
+            if not via_laptop and get_setting(con, "weekly_sales_report") == "1" and _weekly_reached(now, gi("weekly_sales_day", 0), gi("weekly_sales_hour", 8) * 60 + gi("weekly_sales_min", 30)):
                 last_mon = now.date() - timedelta(days=now.weekday() + 7)
                 if get_setting(con, "last_weekly_sales_report") != last_mon.isoformat():
                     ok, msg = send_weekly_sales_email(con, last_mon)
@@ -3638,7 +3729,7 @@ def scheduler_loop():
                         set_setting(con, "last_weekly_sales_report", last_mon.isoformat()); con.commit()
 
             # --- Employee pay stubs ---
-            if get_setting(con, "employee_reports") == "1" and _weekly_reached(now, gi("payroll_day", 2), gi("payroll_hour", 8) * 60 + gi("payroll_min", 5)):
+            if not via_laptop and get_setting(con, "employee_reports") == "1" and _weekly_reached(now, gi("payroll_day", 2), gi("payroll_hour", 8) * 60 + gi("payroll_min", 5)):
                 last_wk = shift_add_days(this_week_key(), -7)
                 if get_setting(con, "last_payroll_week") != last_wk:
                     ok, msg = send_employee_weekly(con, last_wk)
