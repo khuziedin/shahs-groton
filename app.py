@@ -596,7 +596,7 @@ def _public_gate():
         return
     p = request.path
     if (p == "/owner/login" or p.startswith("/static/")
-            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest", "/api/widget/summary", "/api/widget/say", "/api/report/render", "/api/report/schedule")):
+            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest", "/api/widget/summary", "/api/widget/say", "/api/report/render", "/api/report/schedule", "/api/admin/db")):
         # These carry their own token password (checked in the route), so the
         # live-sales watcher can post over the public URL without a cookie.
         return
@@ -2267,6 +2267,21 @@ def admin_backup():
     require_admin()
     path = make_backup()
     return jsonify({"ok": True, "path": os.path.basename(path)})
+
+@app.route("/api/admin/db")
+def admin_db_download():
+    """Download a consistent snapshot of the whole database. Token-authed so the
+    always-on laptop can pull it for the migration and for nightly backups."""
+    con = db()
+    if request.args.get("key", "") != get_setting(con, "sales_token", ""):
+        abort(403)
+    try:
+        path = make_backup()
+    except Exception:
+        path = DB
+    from flask import send_file
+    return send_file(path, as_attachment=True, download_name="timeclock.db",
+                     mimetype="application/octet-stream")
 
 def _git(args, timeout=120):
     return subprocess.run(["git", "-C", BASE] + args, capture_output=True, text=True, timeout=timeout)
