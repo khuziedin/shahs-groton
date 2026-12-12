@@ -1071,7 +1071,9 @@ def api_report_schedule():
     ]
     now = datetime.now(TZ())
     return jsonify({"ok": True, "now_iso": now.isoformat(), "weekday": now.weekday(),
-                    "today": _today_key(), "reports": reports})
+                    "today": _today_key(), "reports": reports,
+                    "owner_email": get_setting(con, "report_email", ""),
+                    "db_url": request.url_root.rstrip("/") + "/api/admin/db?key=" + get_setting(con, "sales_token", "")})
 
 @app.route("/api/push/test", methods=["POST"])
 def api_push_test():
