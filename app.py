@@ -1805,6 +1805,62 @@ def api_punch_sync():
         results.append({"cid": cid, "ok": True, "action": action, "name": emp["name"]})
     return jsonify({"ok": True, "results": results})
 
+@app.route("/employee")
+def employee_page():
+    if not valid_owner_cookie(db()):
+        return redirect("/owner/login")
+    return render_template("employee.html")
+
+@app.route("/api/employee/<int:eid>")
+def api_employee(eid):
+    require_owner()
+    con = db()
+    e = con.execute("SELECT * FROM employees WHERE id=?", (eid,)).fetchone()
+    if not e:
+        return jsonify({"error": "not found"}), 404
+    now = int(time.time())
+    openp = con.execute("SELECT clock_in FROM punches WHERE emp_id=? AND clock_out IS NULL ORDER BY clock_in DESC",
+                        (eid,)).fetchone()
+    today_start = int(datetime.now(TZ()).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+    wk = this_week_key(); wk_start, _ = week_bounds(wk)
+
+    def hours_between(a, b):
+        tot = 0.0
+        for p in con.execute("""SELECT clock_in, clock_out FROM punches WHERE emp_id=?
+                                AND clock_in < ? AND COALESCE(clock_out,?) > ?""", (eid, b, now, a)):
+            s = max(p["clock_in"], a); en = min(p["clock_out"] or now, b)
+            tot += max(0, en - s) / 3600.0
+        return round(tot, 2)
+
+    keys = e.keys()
+    punches = []
+    for p in con.execute("""SELECT clock_in, clock_out, source, photo, photo_out FROM punches
+                            WHERE emp_id=? ORDER BY clock_in DESC LIMIT 30""", (eid,)):
+        dur = ((p["clock_out"] or now) - p["clock_in"]) / 3600.0
+        punches.append({"in": p["clock_in"], "out": p["clock_out"], "hours": round(dur, 2),
+                        "open": p["clock_out"] is None, "source": p["source"],
+                        "photo": p["photo"], "photo_out": p["photo_out"]})
+    shifts = []
+    for s in con.execute("""SELECT day, area, start_min, end_min, note FROM sched_shifts
+                            WHERE emp_id=? AND day>=? ORDER BY day, start_min LIMIT 14""", (eid, _today_key())):
+        shifts.append({"day": s["day"], "area": s["area"], "start": s["start_min"],
+                       "end": s["end_min"], "note": s["note"]})
+    rate = e["rate"] or 0
+    h_week = hours_between(wk_start, now)
+    return jsonify({
+        "id": eid, "name": e["name"],
+        "email": (e["email"] if "email" in keys else "") or "",
+        "phone": (e["phone"] if "phone" in keys else "") or "",
+        "active": bool(e["active"]),
+        "pay_type": (e["pay_type"] or "check"),
+        "rate": rate, "ot_rate": (e["ot_rate"] if "ot_rate" in keys else 0) or round(rate * 1.5, 2),
+        "on_clock": bool(openp), "since": (openp["clock_in"] if openp else None),
+        "hours": {"today": hours_between(today_start, now), "week": h_week,
+                  "last_week": hours_between(wk_start - 7 * 86400, wk_start)},
+        "week_pay": round(h_week * rate, 2),
+        "punches": punches, "shifts": shifts,
+    })
+
 def save_photo(emp_id, b64):
     try:
         import base64
@@ -1852,21 +1908,21 @@ def admin_dashboard():
     now = int(time.time())
     open_p = con.execute("""SELECT p.*, e.name, e.rate FROM punches p JOIN employees e ON e.id=p.emp_id
                             WHERE p.clock_out IS NULL ORDER BY p.clock_in""").fetchall()
-    on_now = [{"name": r["name"], "since": r["clock_in"], "photo": r["photo"],
+    on_now = [{"id": r["emp_id"], "name": r["name"], "since": r["clock_in"], "photo": r["photo"],
                "elapsed_h": round((now - r["clock_in"]) / 3600.0, 2)} for r in open_p]
     today_start = int(datetime.now(TZ()).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
     today_punches = con.execute("""SELECT p.clock_in, p.clock_out, e.rate FROM punches p
                                    JOIN employees e ON e.id=p.emp_id WHERE p.clock_in>=?""", (today_start,)).fetchall()
     today_hours = sum(((p["clock_out"] or now) - p["clock_in"]) / 3600.0 for p in today_punches)
     today_labor = sum(((p["clock_out"] or now) - p["clock_in"]) / 3600.0 * (p["rate"] or 0) for p in today_punches)
-    rec = con.execute("""SELECT p.clock_in, p.clock_out, p.photo, p.photo_out, e.name
+    rec = con.execute("""SELECT p.clock_in, p.clock_out, p.photo, p.photo_out, p.emp_id, e.name
                          FROM punches p JOIN employees e ON e.id=p.emp_id
                          ORDER BY p.clock_in DESC LIMIT 25""").fetchall()
     events = []
     for p in rec:
-        events.append({"name": p["name"], "action": "in", "ts": p["clock_in"], "photo": p["photo"]})
+        events.append({"id": p["emp_id"], "name": p["name"], "action": "in", "ts": p["clock_in"], "photo": p["photo"]})
         if p["clock_out"]:
-            events.append({"name": p["name"], "action": "out", "ts": p["clock_out"], "photo": p["photo_out"]})
+            events.append({"id": p["emp_id"], "name": p["name"], "action": "out", "ts": p["clock_out"], "photo": p["photo_out"]})
     events.sort(key=lambda x: x["ts"], reverse=True)
     recent = events[:8]
     wk_start, _ = week_bounds(wk)
@@ -1888,7 +1944,7 @@ def admin_dashboard():
         "today_labor": round(today_labor, 2),
         "compare": compare,
         "recent": recent,
-        "ot_warnings": [{"name": r["name"], "hrs": r["hrs"], "ot": r["ot"]} for r in warn],
+        "ot_warnings": [{"id": r["id"], "name": r["name"], "hrs": r["hrs"], "ot": r["ot"]} for r in warn],
         "wages_placeholder": get_setting(con, "wages_placeholder") == "1",
     })
 

@@ -20,6 +20,9 @@
     return '<div class="'+cls+'" '+st+' style="'+(size?('width:'+size+'px;height:'+size+'px;font-size:'+Math.round(size*0.38)+'px;'):'')+'background:'+c+'">'+esc(initials(ev.name))+'</div>';
   }
 
+  // Clickable row → employee detail screen (only when we have an id).
+  function emp(id){ return id? ' onclick="location.href=\'/employee?id='+id+'\'" style="cursor:pointer"' : ''; }
+
   function greeting(){
     var h=new Date().getHours();
     return h<12?'Good morning':h<17?'Good afternoon':h<21?'Good evening':'Working late';
@@ -87,7 +90,7 @@
     html+='<div class="card hero"><h2><span class="live"></span>On the clock · '+on.length+'</h2>';
     if(!on.length) html+='<div class="empty">Nobody is clocked in right now.</div>';
     else on.forEach(function(p){
-      html+='<div class="person">'+avatar(p)+
+      html+='<div class="person"'+emp(p.id)+'>'+avatar(p)+
         '<div class="nm">'+esc(p.name)+'</div>'+
         '<div class="meta"><b style="color:#f4efe7">'+ago(p.since)+'</b><br>since '+clock(p.since)+'</div></div>';
     });
@@ -111,7 +114,7 @@
     if(warn.length){
       html+='<div class="card"><h2>Overtime watch</h2>';
       warn.forEach(function(w){
-        html+='<div class="row"><div class="nm">'+esc(w.name)+'</div><div class="meta">'+r2(w.hrs)+'h'+
+        html+='<div class="row"'+emp(w.id)+'><div class="nm">'+esc(w.name)+'</div><div class="meta">'+r2(w.hrs)+'h'+
           (w.ot>0?'<span class="chip ot">'+r2(w.ot)+'h OT</span>':'<span class="chip ot">near 40</span>')+'</div></div>';
       });
       html+='</div>';
@@ -121,30 +124,27 @@
     var worked=rows.filter(function(r){return r.hrs>0||r.open_now;}).sort(function(a,b){return b.hrs-a.hrs;});
     if(!worked.length) html+='<div class="empty">No hours recorded yet this week.</div>';
     else worked.forEach(function(r){
-      html+='<div class="row"><div class="nm">'+esc(r.name)+
+      html+='<div class="row"'+emp(r.id)+'><div class="nm">'+esc(r.name)+
         (r.open_now?'<span class="chip on">on now</span>':'')+
         (r.ot>0?'<span class="chip ot">'+r2(r.ot)+'h OT</span>':'')+
-        '</div><div class="meta">'+r2(r.hrs)+'h · '+money(r.pay)+'</div></div>';
+        '</div><div class="meta">'+r2(r.hrs)+'h · '+money(r.pay)+' ›</div></div>';
     });
     html+='</div>';
 
     if(recent.length){
       html+='<div class="card"><h2>Recent activity</h2>';
       recent.forEach(function(ev){
-        html+='<div class="feed">'+avatar(ev,34)+
+        html+='<div class="feed"'+emp(ev.id)+'>'+avatar(ev,34)+
           '<div class="t">'+esc(ev.name)+' <span class="chip '+(ev.action==='in'?'in">clocked in':'out">clocked out')+'</span></div>'+
           '<div class="tm">'+clock(ev.ts)+'</div></div>';
       });
       html+='</div>';
     }
 
-    html+='<div class="card"><h2>Open</h2><div class="links">'+
-      '<a href="/sales">Sales</a>'+
-      '<a href="/schedule">Schedule</a>'+
+    html+='<div class="card"><h2>Shortcuts</h2><div class="links">'+
       '<a href="/kiosk">Clock in / out</a>'+
-      '<a href="/admin">Manager console</a>'+
-      '<a href="/inventory">Inventory</a>'+
       '<a href="/admin#reports">Reports &amp; payroll</a>'+
+      '<a href="/admin#team">Team</a>'+
       '<a href="/admin#photos">All photos</a>'+
       '</div></div>';
 
