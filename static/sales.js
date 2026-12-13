@@ -167,7 +167,9 @@
     html+='<div class="card" style="background:#14110e;border:0;padding:20px">'+
       '<div class="sl" style="color:#d6a456;letter-spacing:.07em">Net sales'+(isToday?' · live':'')+'</div>'+
       '<div class="disp" style="font-size:40px;font-weight:800;margin:3px 0;line-height:1.05">'+money2(net)+'</div>'+
-      '<div style="color:#b7ad9c;font-size:13px">'+money(gross)+' gross · '+num(orders)+' orders · '+money2(aov)+' avg order</div></div>';
+      '<div style="color:#b7ad9c;font-size:13px">'+money(gross)+' gross · '+num(orders)+' orders · '+money2(aov)+' avg order</div>'+
+      ((todayRow.ref_amt>0)?'<div style="margin-top:9px;color:#e2685a;font-size:13px;font-weight:600">● '+money2(todayRow.ref_amt)+' refunded today'+(todayRow.ref_n?' ('+todayRow.ref_n+(todayRow.ref_n==1?' refund)':' refunds)'):'')+'</div>':'')+
+      '</div>';
     html+='<div class="cmp">'+
       cmpTile("vs last "+WD[(day.getDay()+6)%7], net, sameLastWk)+
       cmpTile("Week to date", wtdNet, lastWtdNet)+
@@ -217,8 +219,9 @@
       var col=COL[c.source]||"#888";
       if(!c.has){ h+='<div class="drow"><span class="dot" style="background:'+col+';opacity:.3"></span><div class="cinfo"><div class="cname" style="color:#6f675c">'+esc(c.label)+'</div><div class="cmeta">no data</div></div><div class="cvals"><div class="cnet" style="color:#6f675c">—</div></div></div>'; return; }
       var share=x.net?c.net/x.net*100:0, aov=c.orders?c.gross/c.orders:0;
+      var refTag=(c.ref_n)?' · <span style="color:#e2685a">'+c.ref_n+(c.ref_n==1?' refund':' refunds')+(c.ref_amt?' '+money2(c.ref_amt):'')+'</span>':'';
       h+='<div class="drow"><span class="dot" style="background:'+col+'"></span>'+
-        '<div class="cinfo"><div class="cname">'+esc(c.label)+'</div><div class="cmeta">'+(c.orders?c.orders+' orders · '+money2(aov)+'/order · ':'')+Math.round(share)+'% of day</div>'+
+        '<div class="cinfo"><div class="cname">'+esc(c.label)+'</div><div class="cmeta">'+(c.orders?c.orders+' orders · '+money2(aov)+'/order · ':'')+Math.round(share)+'% of day'+refTag+'</div>'+
         '<div class="cbar"><div class="cbarf" style="width:'+Math.max(3,c.net/maxNet*100)+'%;background:'+col+'"></div></div></div>'+
         '<div class="cvals"><div class="cnet">'+money2(c.net)+'</div>'+(c.gross&&Math.round(c.gross)!==Math.round(c.net)?'<div class="cgro">'+money2(c.gross)+' gross</div>':'')+'</div></div>';
     });

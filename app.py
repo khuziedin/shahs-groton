@@ -389,6 +389,8 @@ def init_db():
     ensure_col("employees", "pay_type", "TEXT DEFAULT 'check'")
     ensure_col("punches", "photo_out", "TEXT")
     ensure_col("sales_live", "final", "INTEGER DEFAULT 0")
+    ensure_col("sales_live", "ref_n", "INTEGER DEFAULT 0")
+    ensure_col("sales_live", "ref_amt", "REAL DEFAULT 0")
     for k, v in DEFAULT_SETTINGS.items():
         con.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
     n = con.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
@@ -1137,16 +1139,37 @@ def api_sales_ingest():
         orders = int(float(d.get("orders") or 0))
     except Exception:
         orders = 0
+    try:
+        ref_n = int(float(d.get("ref_n") or 0))
+    except Exception:
+        ref_n = 0
+    ref_amt = num(d.get("ref_amt"))
     if net == 0 and gross:
         net = gross
     now = int(time.time())
     if day == _today_key():
+        # Refund/error watch: the feed sends today's cumulative refund count. When it
+        # climbs, a new refund/chargeback just landed — push the owner once per refund.
+        if "ref_n" in d:
+            prev = con.execute("SELECT ref_n, ref_amt FROM sales_live WHERE source=? AND day=?", (src, day)).fetchone()
+            prev_n = (prev["ref_n"] if prev else 0) or 0
+            if ref_n > prev_n:
+                nm = SALES_SOURCES.get(src, src)
+                prev_amt = (prev["ref_amt"] if prev else 0) or 0
+                delta = ref_amt - prev_amt
+                try:
+                    send_push(con, "Refund on " + nm,
+                              ("$%.2f just refunded. Today on %s: %d refund%s, $%.2f total."
+                               % (delta if delta > 0 else ref_amt, nm, ref_n, "" if ref_n == 1 else "s", ref_amt)))
+                except Exception:
+                    pass
         # Today is always live — the feed is authoritative, never locked.
-        con.execute("""INSERT INTO sales_live(source,day,gross,net,orders,updated,final) VALUES(?,?,?,?,?,?,0)
+        con.execute("""INSERT INTO sales_live(source,day,gross,net,orders,updated,final,ref_n,ref_amt) VALUES(?,?,?,?,?,?,0,?,?)
                        ON CONFLICT(source,day) DO UPDATE SET
                          gross=excluded.gross, net=excluded.net, orders=excluded.orders,
-                         updated=excluded.updated, final=0""",
-                    (src, day, gross, net, orders, now))
+                         updated=excluded.updated, final=0,
+                         ref_n=excluded.ref_n, ref_amt=excluded.ref_amt""",
+                    (src, day, gross, net, orders, now, ref_n, ref_amt))
     else:
         final = 1 if d.get("final") else 0
         con.execute("""INSERT INTO sales_live(source,day,gross,net,orders,updated,final) VALUES(?,?,?,?,?,?,?)
@@ -1598,48 +1621,58 @@ def api_sales_range():
         start, end = end, start
 
     def span(d1, d2):
-        rows = con.execute("""SELECT day, source, gross, net, orders, updated, final
+        rows = con.execute("""SELECT day, source, gross, net, orders, updated, final, ref_n, ref_amt
                               FROM sales_live WHERE day>=? AND day<=?""", (d1, d2)).fetchall()
         byday = {}
         for r in rows:
             d = byday.setdefault(r["day"], {})
+            k = r.keys()
             d[r["source"]] = {"net": r["net"] or 0.0, "gross": r["gross"] or 0.0,
                               "orders": r["orders"] or 0, "final": bool(r["final"]),
-                              "updated": r["updated"] or 0}
+                              "updated": r["updated"] or 0,
+                              "ref_n": (r["ref_n"] if "ref_n" in k else 0) or 0,
+                              "ref_amt": (r["ref_amt"] if "ref_amt" in k else 0) or 0.0}
         # emit every calendar day in the window (even empty ones) in order
         out = []
         cur = datetime.strptime(d1, "%Y-%m-%d").date()
         last = datetime.strptime(d2, "%Y-%m-%d").date()
-        ch_tot = {s: {"net": 0.0, "gross": 0.0, "orders": 0} for s in SALES_SOURCES}
-        tn = tg = 0.0; to = 0; active = 0
+        ch_tot = {s: {"net": 0.0, "gross": 0.0, "orders": 0, "ref_n": 0, "ref_amt": 0.0} for s in SALES_SOURCES}
+        tn = tg = 0.0; to = 0; active = 0; tref_n = 0; tref_amt = 0.0
         while cur <= last:
             k = cur.isoformat()
             ch = byday.get(k, {})
             chans = []
-            dn = dg = 0.0; do = 0; has = False
+            dn = dg = 0.0; do = 0; dref_n = 0; dref_amt = 0.0; has = False
             for s in SALES_SOURCES:
                 c = ch.get(s)
                 if c:
                     has = True
                     ch_tot[s]["net"] += c["net"]; ch_tot[s]["gross"] += c["gross"]; ch_tot[s]["orders"] += c["orders"]
+                    ch_tot[s]["ref_n"] += c["ref_n"]; ch_tot[s]["ref_amt"] += c["ref_amt"]
                     dn += c["net"]; dg += c["gross"]; do += c["orders"]
+                    dref_n += c["ref_n"]; dref_amt += c["ref_amt"]
                 chans.append({"source": s, "label": SALES_SOURCES[s],
                               "net": round(c["net"], 2) if c else 0.0,
                               "gross": round(c["gross"], 2) if c else 0.0,
-                              "orders": c["orders"] if c else 0, "has": bool(c)})
+                              "orders": c["orders"] if c else 0, "has": bool(c),
+                              "ref_n": c["ref_n"] if c else 0,
+                              "ref_amt": round(c["ref_amt"], 2) if c else 0.0})
             if has:
                 active += 1
             out.append({"day": k, "dow": cur.weekday(), "net": round(dn, 2), "gross": round(dg, 2),
-                        "orders": do, "has": has, "is_today": k == today, "channels": chans})
-            tn += dn; tg += dg; to += do
+                        "orders": do, "has": has, "is_today": k == today, "channels": chans,
+                        "ref_n": dref_n, "ref_amt": round(dref_amt, 2)})
+            tn += dn; tg += dg; to += do; tref_n += dref_n; tref_amt += dref_amt
             cur += timedelta(days=1)
         return {
             "days": out,
             "channels": [{"source": s, "label": SALES_SOURCES[s],
                           "net": round(ch_tot[s]["net"], 2), "gross": round(ch_tot[s]["gross"], 2),
-                          "orders": ch_tot[s]["orders"]} for s in SALES_SOURCES],
+                          "orders": ch_tot[s]["orders"],
+                          "ref_n": ch_tot[s]["ref_n"], "ref_amt": round(ch_tot[s]["ref_amt"], 2)} for s in SALES_SOURCES],
             "total": {"net": round(tn, 2), "gross": round(tg, 2), "orders": to,
-                      "active_days": active, "span_days": len(out)},
+                      "active_days": active, "span_days": len(out),
+                      "ref_n": tref_n, "ref_amt": round(tref_amt, 2)},
         }
 
     cur = span(start, end)
