@@ -302,6 +302,33 @@ def init_db():
         at INTEGER DEFAULT 0,
         processed INTEGER DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS watcher_status(
+        id INTEGER PRIMARY KEY CHECK(id=1),
+        payload TEXT DEFAULT '{}',     -- latest health JSON the laptop posts
+        updated INTEGER DEFAULT 0      -- last heartbeat (epoch)
+    );
+    CREATE TABLE IF NOT EXISTS watcher_cmd(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        cmd TEXT NOT NULL,             -- restart | reload:<key> | refresh | status | sendreport
+        arg TEXT DEFAULT '',
+        created_at INTEGER DEFAULT 0,
+        taken_at INTEGER DEFAULT 0,    -- when the laptop picked it up
+        done_at INTEGER DEFAULT 0,     -- when the laptop reported it done
+        result TEXT DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS emp_gusto(
+        emp_id INTEGER PRIMARY KEY,    -- matches employees.id (by name match on the Gusto side)
+        name TEXT DEFAULT '',
+        ytd_gross REAL DEFAULT 0,
+        ytd_net REAL DEFAULT 0,
+        ytd_tips REAL DEFAULT 0,
+        ytd_taxes REAL DEFAULT 0,
+        last_check_date TEXT DEFAULT '',
+        last_check_net REAL DEFAULT 0,
+        last_check_gross REAL DEFAULT 0,
+        last_check_tips REAL DEFAULT 0,
+        updated INTEGER DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS finance_expenses(
         category TEXT NOT NULL,
         day TEXT NOT NULL,
@@ -596,7 +623,7 @@ def _public_gate():
         return
     p = request.path
     if (p == "/owner/login" or p.startswith("/static/")
-            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest", "/api/widget/summary", "/api/widget/say", "/api/report/render", "/api/report/schedule", "/api/admin/db")):
+            or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest", "/api/widget/summary", "/api/widget/say", "/api/report/render", "/api/report/schedule", "/api/admin/db", "/api/watcher/status", "/api/watcher/commands", "/api/watcher/gusto")):
         # These carry their own token password (checked in the route), so the
         # live-sales watcher can post over the public URL without a cookie.
         return
@@ -1131,6 +1158,148 @@ def api_sales_ingest():
                          final=CASE WHEN excluded.final=1 THEN 1 ELSE sales_live.final END""",
                     (src, day, gross, net, orders, now, final))
     con.commit()
+    return jsonify({"ok": True})
+
+# ------------------------------------------------------------------ watcher link
+# The always-on laptop (the "brain") posts its health here every cycle and polls
+# for commands the owner issued from the app. All three endpoints are authed by
+# the shared sales_token (query ?key= or body token) — the same secret the
+# watcher already holds. This is how the owner sees and fixes the watcher from
+# their phone when they're away from the shop.
+
+def _watcher_token_ok(con, d=None):
+    tok = get_setting(con, "sales_token", "")
+    if not tok:
+        return False
+    key = request.args.get("key", "")
+    if key == tok:
+        return True
+    if d is not None and str(d.get("token", "")) == tok:
+        return True
+    return False
+
+@app.route("/api/watcher/status", methods=["POST"])
+def api_watcher_status():
+    """Laptop → tablet: store the latest watcher/channel health snapshot."""
+    con = db()
+    d = request.get_json(force=True, silent=True) or {}
+    if not _watcher_token_ok(con, d):
+        return jsonify({"ok": False, "error": "bad token"}), 403
+    payload = d.get("status", d)  # accept {token,status:{...}} or a bare status
+    try:
+        txt = json.dumps(payload)[:60000]
+    except Exception:
+        txt = "{}"
+    con.execute("""INSERT INTO watcher_status(id,payload,updated) VALUES(1,?,?)
+                   ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, updated=excluded.updated""",
+                (txt, int(time.time())))
+    con.commit()
+    return jsonify({"ok": True})
+
+@app.route("/api/watcher/commands", methods=["GET", "POST"])
+def api_watcher_commands():
+    """Laptop polls (GET) for pending commands and acks them (POST {done:[ids],
+    results:{id:result}}). Token-authed."""
+    con = db()
+    d = request.get_json(force=True, silent=True) or {}
+    if not _watcher_token_ok(con, d):
+        return jsonify({"ok": False, "error": "bad token"}), 403
+    now = int(time.time())
+    if request.method == "POST" and (d.get("done") or d.get("results")):
+        results = d.get("results") or {}
+        for cid in (d.get("done") or list(results.keys())):
+            try:
+                con.execute("UPDATE watcher_cmd SET done_at=?, result=? WHERE id=?",
+                            (now, str(results.get(str(cid), results.get(cid, "ok")))[:200], int(cid)))
+            except Exception:
+                pass
+        con.commit()
+    rows = con.execute("SELECT id,cmd,arg FROM watcher_cmd WHERE done_at=0 ORDER BY id").fetchall()
+    ids = [r["id"] for r in rows]
+    if ids:
+        con.execute("UPDATE watcher_cmd SET taken_at=? WHERE id IN (%s)" % ",".join("?" * len(ids)),
+                    [now] + ids)
+        con.commit()
+    # prune old finished commands (keep last 50)
+    con.execute("""DELETE FROM watcher_cmd WHERE done_at>0 AND id NOT IN
+                   (SELECT id FROM watcher_cmd WHERE done_at>0 ORDER BY id DESC LIMIT 50)""")
+    con.commit()
+    return jsonify({"ok": True, "commands": [{"id": r["id"], "cmd": r["cmd"], "arg": r["arg"]} for r in rows]})
+
+@app.route("/api/watcher/gusto", methods=["POST"])
+def api_watcher_gusto():
+    """Laptop → tablet: per-employee Gusto YTD / last-check snapshot (relayed from
+    the cloud Gusto task via email). Body: {token, employees:[{name, ytd_gross,
+    ytd_net, ytd_tips, ytd_taxes, last_check_date, last_check_net, ...}]}."""
+    con = db()
+    d = request.get_json(force=True, silent=True) or {}
+    if not _watcher_token_ok(con, d):
+        return jsonify({"ok": False, "error": "bad token"}), 403
+    emps = d.get("employees") or []
+    # map by case-insensitive name to employees.id
+    known = {}
+    for e in con.execute("SELECT id,name FROM employees").fetchall():
+        known[(e["name"] or "").strip().lower()] = e["id"]
+    now = int(time.time()); matched = 0
+    def f(x):
+        try: return float(str(x).replace(",", "").replace("$", "") or 0)
+        except Exception: return 0.0
+    for g in emps:
+        nm = str(g.get("name", "")).strip()
+        eid = known.get(nm.lower())
+        if not eid:
+            continue
+        matched += 1
+        con.execute("""INSERT INTO emp_gusto(emp_id,name,ytd_gross,ytd_net,ytd_tips,ytd_taxes,
+                         last_check_date,last_check_net,last_check_gross,last_check_tips,updated)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(emp_id) DO UPDATE SET name=excluded.name,
+                         ytd_gross=excluded.ytd_gross, ytd_net=excluded.ytd_net,
+                         ytd_tips=excluded.ytd_tips, ytd_taxes=excluded.ytd_taxes,
+                         last_check_date=excluded.last_check_date, last_check_net=excluded.last_check_net,
+                         last_check_gross=excluded.last_check_gross, last_check_tips=excluded.last_check_tips,
+                         updated=excluded.updated""",
+                    (eid, nm, f(g.get("ytd_gross")), f(g.get("ytd_net")), f(g.get("ytd_tips")),
+                     f(g.get("ytd_taxes")), str(g.get("last_check_date", "")), f(g.get("last_check_net")),
+                     f(g.get("last_check_gross")), f(g.get("last_check_tips")), now))
+    con.commit()
+    return jsonify({"ok": True, "matched": matched, "received": len(emps)})
+
+@app.route("/api/admin/watcher")
+def api_admin_watcher():
+    """Owner view of watcher health + recent commands (owner-authed, for the app)."""
+    require_owner()
+    con = db()
+    row = con.execute("SELECT payload,updated FROM watcher_status WHERE id=1").fetchone()
+    status = {}
+    if row:
+        try: status = json.loads(row["payload"])
+        except Exception: status = {}
+    updated = row["updated"] if row else 0
+    cmds = con.execute("SELECT id,cmd,arg,created_at,taken_at,done_at,result FROM watcher_cmd ORDER BY id DESC LIMIT 12").fetchall()
+    return jsonify({
+        "online": bool(updated and (time.time() - updated) < 240),
+        "last_seen": updated,
+        "last_seen_age_sec": int(time.time() - updated) if updated else None,
+        "status": status,
+        "commands": [dict(c) for c in cmds],
+    })
+
+@app.route("/api/admin/watcher/command", methods=["POST"])
+def api_admin_watcher_command():
+    """Owner enqueues a command for the laptop (owner-authed, from the app)."""
+    require_owner()
+    con = db()
+    d = request.get_json(force=True, silent=True) or {}
+    cmd = str(d.get("cmd", "")).strip()
+    arg = str(d.get("arg", "")).strip()
+    allowed = {"restart", "refresh", "status", "sendreport", "reload"}
+    base = cmd.split(":", 1)[0]
+    if base not in allowed:
+        return jsonify({"ok": False, "error": "unknown command"}), 400
+    con.execute("INSERT INTO watcher_cmd(cmd,arg,created_at) VALUES(?,?,?)", (cmd, arg, int(time.time())))
+    con.commit()
+    audit(con, "admin", "watcher_cmd", cmd + ((" " + arg) if arg else ""))
     return jsonify({"ok": True})
 
 @app.route("/api/items/ingest", methods=["POST"])
@@ -1834,20 +2003,30 @@ def api_employee(eid):
 
     keys = e.keys()
     punches = []
-    for p in con.execute("""SELECT clock_in, clock_out, source, photo, photo_out FROM punches
-                            WHERE emp_id=? ORDER BY clock_in DESC LIMIT 30""", (eid,)):
+    for p in con.execute("""SELECT id, clock_in, clock_out, source, photo, photo_out, edited FROM punches
+                            WHERE emp_id=? ORDER BY clock_in DESC LIMIT 40""", (eid,)):
         dur = ((p["clock_out"] or now) - p["clock_in"]) / 3600.0
-        punches.append({"in": p["clock_in"], "out": p["clock_out"], "hours": round(dur, 2),
+        punches.append({"id": p["id"], "in": p["clock_in"], "out": p["clock_out"], "hours": round(dur, 2),
                         "open": p["clock_out"] is None, "source": p["source"],
+                        "edited": bool(p["edited"]),
                         "photo": p["photo"], "photo_out": p["photo_out"]})
     shifts = []
-    for s in con.execute("""SELECT day, area, start_min, end_min, note FROM sched_shifts
-                            WHERE emp_id=? AND day>=? ORDER BY day, start_min LIMIT 14""", (eid, _today_key())):
-        shifts.append({"day": s["day"], "area": s["area"], "start": s["start_min"],
+    for s in con.execute("""SELECT id, day, area, start_min, end_min, note FROM sched_shifts
+                            WHERE emp_id=? AND day>=? ORDER BY day, start_min LIMIT 30""", (eid, _today_key())):
+        shifts.append({"id": s["id"], "day": s["day"], "area": s["area"], "start": s["start_min"],
                        "end": s["end_min"], "note": s["note"]})
+    g = con.execute("""SELECT ytd_gross,ytd_net,ytd_tips,ytd_taxes,last_check_date,last_check_net,
+                         last_check_gross,last_check_tips,updated FROM emp_gusto WHERE emp_id=?""", (eid,)).fetchone()
+    gusto = None
+    if g and (g["updated"] or 0):
+        gusto = {"ytd_gross": g["ytd_gross"], "ytd_net": g["ytd_net"], "ytd_tips": g["ytd_tips"],
+                 "ytd_taxes": g["ytd_taxes"], "last_check_date": g["last_check_date"],
+                 "last_check_net": g["last_check_net"], "last_check_gross": g["last_check_gross"],
+                 "last_check_tips": g["last_check_tips"], "updated": g["updated"]}
     rate = e["rate"] or 0
     h_week = hours_between(wk_start, now)
     return jsonify({
+        "gusto": gusto,
         "id": eid, "name": e["name"],
         "pin": (e["pin"] if "pin" in keys else "") or "",
         "email": (e["email"] if "email" in keys else "") or "",

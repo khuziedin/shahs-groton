@@ -301,6 +301,11 @@
     cor.appendChild(otip);
     SEC.access.appendChild(cor);
 
+    // ---- Live sales feed (the always-on laptop "brain") ----
+    const cwatch=card("Live sales feed","The always-on laptop reads your sales and powers the reports. Check it and fix it from here — even when you're away.");
+    const wbox=el("div");wbox.id="watchBox";wbox.innerHTML='<p class="muted small">Checking…</p>';cwatch.appendChild(wbox);
+    SEC.system.appendChild(cwatch);
+
     const cu=card("Software updates","Pull the latest version from GitHub and restart. Your data is never touched, and a broken update rolls back on its own.");
     const vkv=el("div","kv");vkv.innerHTML='<span>Current version</span><b id="verline">checking…</b>';cu.appendChild(vkv);
     const ust=el("p","muted small");ust.id="ustatus";ust.style.margin="8px 0 12px";cu.appendChild(ust);
@@ -535,7 +540,63 @@
 
     // show only the active sub-section
     b.appendChild(SEC[S.setTab]||SEC.access);
+    if(S.setTab==="system") loadWatcher();
   }
+
+  var CHLABEL={pos:"POS / in-store",doordash:"DoorDash",ubereats:"Uber Eats",grubhub:"Grubhub"};
+  async function loadWatcher(){
+    const box=$("#watchBox"); if(!box)return;
+    let w; try{ w=await api("/api/admin/watcher"); }catch(e){ box.innerHTML='<p class="muted small">Couldn\'t reach the clock.</p>'; return; }
+    let h="";
+    const age=w.last_seen_age_sec;
+    if(w.online){
+      h+='<div class="wstat ok"><span class="dot"></span> Online — last checked in '+(age<60?"just now":(Math.round(age/60)+"m ago"))+'</div>';
+    } else {
+      h+='<div class="wstat bad"><span class="dot"></span> Offline'+(w.last_seen?' — last seen '+fmtAgo(age):' — never checked in')+'</div>'+
+         '<p class="muted small" style="margin:6px 0 2px">The laptop isn\'t reporting in. If you\'re at the shop, make sure it\'s on and START.bat / the Shah\'s feed is running. The buttons below will take effect once it reconnects.</p>';
+    }
+    const chans=(w.status&&w.status.channels)||{};
+    const order=["pos","doordash","ubereats","grubhub"];
+    if(Object.keys(chans).length){
+      h+='<div class="chgrid">';
+      order.forEach(k=>{ if(!chans[k])return; const c=chans[k];
+        const good=c.healthy; const val=c.value||""; const err=c.error||"";
+        h+='<div class="chrow '+(good?"g":"b")+'"><div class="chn">'+(CHLABEL[k]||k)+'</div>'+
+           '<div class="chv">'+(good?(val||"ok"):('<span class="chbad">'+(err||"no data")+'</span>'))+'</div></div>';
+      });
+      h+='</div>';
+    }
+    h+='<div class="wbtns">'+
+       '<button class="btn sm" data-wc="status">Check now</button>'+
+       '<button class="btn sm" data-wc="refresh">Refresh logins</button>'+
+       '<button class="btn sm" data-wc="restart">Restart feed</button>'+
+       '<button class="btn sm" data-wc="sendreport">Send report now</button>'+
+       '</div>';
+    // per-channel re-login
+    h+='<div class="wbtns">';
+    order.forEach(k=>{ h+='<button class="btn sm ghost" data-wreload="'+k+'">Re-login '+(CHLABEL[k]||k)+'</button>'; });
+    h+='</div>';
+    // recent commands
+    const cm=(w.commands||[]).filter(c=>c.cmd);
+    if(cm.length){
+      h+='<div class="wlog">';
+      cm.slice(0,5).forEach(c=>{
+        const state=c.done_at?"done":(c.taken_at?"running":"queued");
+        h+='<div class="wlrow"><span>'+escH(c.cmd)+(c.arg?" "+escH(c.arg):"")+'</span><span class="wl-'+state+'">'+state+(c.result?" · "+escH(c.result):"")+'</span></div>';
+      });
+      h+='</div>';
+    }
+    box.innerHTML=h;
+    box.querySelectorAll("[data-wc]").forEach(btn=>btn.onclick=()=>sendWatcherCmd(btn.getAttribute("data-wc")));
+    box.querySelectorAll("[data-wreload]").forEach(btn=>btn.onclick=()=>sendWatcherCmd("reload:"+btn.getAttribute("data-wreload")));
+  }
+  async function sendWatcherCmd(cmd){
+    const r=await api("/api/admin/watcher/command",{method:"POST",body:JSON.stringify({cmd:cmd})});
+    if(r&&r.ok){ toast("Sent — the laptop will act within a minute"); setTimeout(loadWatcher,1500); }
+    else toast((r&&r.error)||"Error");
+  }
+  function fmtAgo(s){ if(s==null)return "a while ago"; if(s<3600)return Math.round(s/60)+"m ago"; if(s<86400)return Math.round(s/3600)+"h ago"; return Math.round(s/86400)+"d ago"; }
+
   function escH(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
   async function renderInventory(b){
     loadingInto(b);

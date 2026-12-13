@@ -44,7 +44,26 @@
   .prow .t b{color:#f4efe7;font-variant-numeric:tabular-nums}
   .chip{display:inline-block;font-size:10px;font-weight:800;padding:2px 8px;border-radius:999px;margin-left:6px}
   .chip.on{background:#13331f;color:#58c27d}
+  .chip.ed{background:#2a2318;color:#f0c074}
   .empty{color:#8a8072;font-size:14px;padding:8px 0}
+  /* gusto / pay */
+  .ghdr{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#8a8072;font-weight:700;margin:14px 0 2px}
+  .note{font-size:13px;color:#8a8072;line-height:1.45;padding-top:8px}
+  /* editable section headers + rows */
+  .chdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+  .chdr h2{margin:0}
+  .addlink{background:none;border:0;color:#f0c074;font-weight:700;font-size:13px;cursor:pointer;padding:4px 2px;font-family:inherit}
+  .addlink:active{opacity:.6}
+  .prow.tap{cursor:pointer}
+  .prow.tap:active{opacity:.6}
+  .chev{color:#6f655a;font-size:17px;margin-left:4px}
+  /* modal editor */
+  .modal{position:fixed;inset:0;z-index:60;display:none;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.55);backdrop-filter:blur(2px)}
+  .sheet{width:100%;max-width:640px;background:#1c1811;border:1px solid #352e25;border-radius:20px 20px 0 0;padding:20px 16px calc(20px + env(safe-area-inset-bottom));max-height:90vh;overflow:auto}
+  .sheet h3{margin:0 0 14px;font:800 18px "Bricolage Grotesque",system-ui,sans-serif}
+  .frow{display:flex;gap:10px}
+  .frow .fld{flex:1}
+  @media(min-width:640px){.modal{align-items:center}.sheet{border-radius:20px}}
   .editbtn2{flex:none;align-self:flex-start;padding:8px 16px;border-radius:11px;background:#2a2318;border:1px solid #4a3c22;color:#f0c074;font-weight:700;font-size:13px;cursor:pointer}
   .editbtn2:active{opacity:.75}
   /* edit form */
