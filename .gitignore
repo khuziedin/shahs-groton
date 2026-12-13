@@ -1,0 +1,8 @@
+# Never track the live database, backups, uploaded photos, or caches
+data/
+*.db
+*.db-journal
+*.sqlite
+__pycache__/
+*.pyc
+.DS_Store
