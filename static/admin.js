@@ -263,6 +263,14 @@
     const s=await api("/api/admin/settings");
     b.innerHTML="";
 
+    // Grouped sub-sections so Settings isn't one giant scroll
+    const SEC={access:el("div"),reports:el("div"),phone:el("div"),payroll:el("div"),system:el("div")};
+    const SUB=[["access","Access"],["reports","Email & reports"],["phone","Phone & car"],["payroll","Payroll"],["system","System"]];
+    S.setTab=S.setTab||"access";
+    const subbar=el("div","subtabs");
+    SUB.forEach(([k,label])=>{const t=el("button","subtab"+(S.setTab===k?" on":""),label);t.onclick=()=>{S.setTab=k;show();};subbar.appendChild(t);});
+    b.appendChild(subbar);
+
     const ca=card("Open from your laptop or phone","On the same Wi-Fi as the tablet, visit these addresses in any browser. The manager console still needs the PIN.");
     const url="http://"+(s.lan_ip||"localhost")+":"+(s.port||"8080");
     const mk=(label,u)=>{const d=el("div","kv");const sp=el("span",null,label);const code=el("b");code.style.fontFamily="var(--font-mono)";code.style.userSelect="all";code.textContent=u;const cp=el("button","btn sm","Copy");cp.style.marginLeft="8px";cp.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(u).then(()=>toast("Copied")).catch(()=>toast(u));};const right=el("div");right.style.display="flex";right.style.alignItems="center";right.appendChild(code);right.appendChild(cp);d.appendChild(sp);d.appendChild(right);return d;};
@@ -270,7 +278,7 @@
     ca.appendChild(mk("Manager",url+"/admin"));
     const tip=el("p","muted small mt");tip.innerHTML="Tip: bookmark the Manager address on your laptop while on shop Wi-Fi. For your phone from anywhere, use the Owner dashboard below.";
     ca.appendChild(tip);
-    b.appendChild(ca);
+    SEC.access.appendChild(ca);
 
     const cor=card("Owner phone dashboard","A private, phone-friendly view just for you — who's on now, today's & this week's hours and labor cost. Protected by an owner password you set here.");
     cor.appendChild(mk("Your dashboard",url+"/owner"));
@@ -288,7 +296,7 @@
     }));
     const otip=el("p","muted small mt");otip.innerHTML="To open this from <b>anywhere with no VPN on your phone</b>: install <b>Tailscale</b> on the tablet and turn on <b>Funnel</b> — you get a permanent <b>https</b> link to bookmark. Over that link the whole app requires this owner password; the clock-in screen stays open only on shop Wi-Fi.";
     cor.appendChild(otip);
-    b.appendChild(cor);
+    SEC.access.appendChild(cor);
 
     const cu=card("Software updates","Pull the latest version from GitHub and restart. Your data is never touched, and a broken update rolls back on its own.");
     const vkv=el("div","kv");vkv.innerHTML='<span>Current version</span><b id="verline">checking…</b>';cu.appendChild(vkv);
@@ -303,7 +311,7 @@
         else{ubtn.disabled=false;ubtn.textContent="Update now";$("#ustatus").textContent=r.error||"Update failed.";toast("Update failed");}
       }catch(e){ubtn.disabled=false;ubtn.textContent="Update now";toast("Error reaching the clock");}
     };
-    cu.appendChild(ubtn);b.appendChild(cu);
+    cu.appendChild(ubtn);SEC.system.appendChild(cu);
     api("/api/admin/version").then(v=>{const vl=$("#verline");if(!vl)return;
       if(v&&v.git){vl.textContent=v.commit+" · "+v.date;}else{vl.textContent="not a GitHub copy yet";
         const btn=$("#ustatus");if(btn)btn.textContent="This install updates by zip for now. Set it up from GitHub to enable one-click updates.";}}).catch(()=>{});
@@ -313,7 +321,7 @@
     c1.appendChild(field("New manager PIN",np));
     c1.appendChild(saveBtn("Update manager PIN",async()=>{if(np.value.trim().length<4){toast("Use at least 4 digits");return;}
       await api("/api/admin/settings",{method:"POST",body:JSON.stringify({admin_pin:np.value.trim()})});np.value="";toast("Manager PIN updated");}));
-    b.appendChild(c1);
+    SEC.access.appendChild(c1);
 
     const DAYS=[["0","Monday"],["1","Tuesday"],["2","Wednesday"],["3","Thursday"],["4","Friday"],["5","Saturday"],["6","Sunday"]];
     const testBtn=(label,kind)=>{const t=el("button","btn sm",label);t.onclick=async()=>{t.disabled=true;const o=t.textContent;t.textContent="Sending…";
@@ -353,7 +361,7 @@
       await api("/api/admin/settings",{method:"POST",body:JSON.stringify(body)});toast("Saved");}));
     const en=el("p","muted small mt");en.innerHTML="If Gmail direct won't send (some networks block it), switch to <b>Email service</b> — it sends over normal web traffic that works everywhere. Ask and I'll help you get a free key.";
     c2.appendChild(en);
-    b.appendChild(c2);
+    SEC.reports.appendChild(c2);
 
     const cd=card("Daily digest (to you)","Every morning you get a short email of the previous day's hours per employee.");
     const dEnable=chk("Send the daily digest",s.daily_report==="1");cd.appendChild(dEnable);
@@ -363,7 +371,7 @@
     const cdRow=el("div");cdRow.style.display="flex";cdRow.style.gap="8px";cdRow.style.flexWrap="wrap";cdRow.style.marginTop="4px";
     cdRow.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({daily_report:dEnable._c.checked?"1":"0",daily_report_hour:dHr.value,daily_report_min:dMn.value})});toast("Saved");}));
     cdRow.appendChild(testBtn("Send test daily","daily"));
-    cd.appendChild(cdRow);b.appendChild(cd);
+    cd.appendChild(cdRow);SEC.reports.appendChild(cd);
 
     const cw=card("Weekly team summary (to you)","Your whole-team hours & pay for the week that just ended, with the payroll workbook attached.");
     const whAuto=chk("Send automatically each week",s.weekly_hours_report!=="0");cw.appendChild(whAuto);
@@ -376,7 +384,7 @@
     cwRow.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({weekly_hours_report:whAuto._c.checked?"1":"0",report_day:wDay.value,report_hour:wHr.value,report_min:wMn.value})});toast("Saved");}));
     cwRow.appendChild(runBtn("Email last week now","hours"));
     cwRow.appendChild(testBtn("Test (this week)","weekly"));
-    cw.appendChild(cwRow);b.appendChild(cw);
+    cw.appendChild(cwRow);SEC.reports.appendChild(cw);
 
     const ce=card("Employee weekly pay stubs","On payroll day each employee who has an email gets their own hours & gross pay for the week that ended Sunday. Default: Wednesday.");
     const eEnable=chk("Email employees their weekly hours",s.employee_reports==="1");ce.appendChild(eEnable);
@@ -389,7 +397,7 @@
     ceRow.appendChild(testBtn("Send test to me","employee"));
     ce.appendChild(ceRow);
     const eNote=el("p","muted small mt");eNote.innerHTML="Set each person's email in <b>Team</b>. The test sends one sample stub to your owner address.";
-    ce.appendChild(eNote);b.appendChild(ce);
+    ce.appendChild(eNote);SEC.reports.appendChild(ce);
 
     // ---- Sales reports (daily + weekly) ----
     const csd=card("Daily sales report (to you)","Each morning: yesterday's net sales by channel, with a 14-day trend and comparisons to last week.");
@@ -400,7 +408,7 @@
     const csdRow=el("div");csdRow.style.display="flex";csdRow.style.gap="8px";csdRow.style.flexWrap="wrap";csdRow.style.marginTop="4px";
     csdRow.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({daily_sales_report:sdEnable._c.checked?"1":"0",daily_sales_hour:sdHr.value,daily_sales_min:sdMn.value})});toast("Saved");}));
     csdRow.appendChild(testBtn("Send test daily sales","sales_daily"));
-    csd.appendChild(csdRow);b.appendChild(csd);
+    csd.appendChild(csdRow);SEC.reports.appendChild(csd);
 
     const csw=card("Weekly sales recap (to you)","Every Monday morning: last week's Mon–Sun totals, best day, 4-week trend, day-by-day and by-channel with week-over-week change.");
     const swEnable=chk("Send the weekly sales recap",s.weekly_sales_report==="1");csw.appendChild(swEnable);
@@ -412,12 +420,12 @@
     cswRow.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({weekly_sales_report:swEnable._c.checked?"1":"0",weekly_sales_day:swDay.value,weekly_sales_hour:swHr.value,weekly_sales_min:swMn.value})});toast("Saved");}));
     cswRow.appendChild(runBtn("Email last week now","sales"));
     cswRow.appendChild(testBtn("Test (this week)","sales_weekly"));
-    csw.appendChild(cswRow);b.appendChild(csw);
+    csw.appendChild(cswRow);SEC.reports.appendChild(csw);
 
     // ---- Recent report activity (so you can see what sent / what failed) ----
     const clog=card("Recent report activity","Every automated email the tablet has tried to send, newest first. A red row shows why one failed.");
     const logBox=el("div");logBox.innerHTML='<p class="muted small">Loading…</p>';clog.appendChild(logBox);
-    b.appendChild(clog);
+    SEC.reports.appendChild(clog);
     (async()=>{
       let r; try{ r=await api("/api/admin/report_log"); }catch(e){ logBox.innerHTML='<p class="muted small">Couldn\'t load.</p>'; return; }
       const who=el("p","muted small");
@@ -442,7 +450,7 @@
     // ---- iPhone widget ----
     const cwid=card("iPhone widget","Show today's sales on your iPhone Home or Lock Screen with the free Scriptable app.");
     const widBox=el("div");widBox.innerHTML='<p class="muted small">Loading…</p>';cwid.appendChild(widBox);
-    b.appendChild(cwid);
+    SEC.phone.appendChild(cwid);
     (async()=>{
       let w; try{ w=await api("/api/widget/info"); }catch(e){ widBox.innerHTML='<p class="muted small">Couldn\'t load.</p>'; return; }
       widBox.innerHTML="";
@@ -491,7 +499,7 @@
     const gurl=inp("url","https://app.gusto.com/payrolls");gurl.value=s.gusto_url||"https://app.gusto.com/payrolls";
     cpr.appendChild(field("Gusto payroll link (shown in the Monday email)",gurl));
     cpr.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({round_minutes:rnd.value,attach_payroll:attach._c.checked?"1":"0",gusto_sync:gsync._c.checked?"1":"0",gusto_url:gurl.value.trim()})});toast("Saved");}));
-    b.appendChild(cpr);
+    SEC.payroll.appendChild(cpr);
 
     const c3=card("Automation","Hands-off housekeeping that runs on the tablet.");
     c3.innerHTML+='<div class="kv"><span>Auto clock-out</span><b>Closes a forgotten punch after '+(s.auto_clockout_hours||14)+'h, flagged for review</b></div>'+
@@ -503,7 +511,7 @@
     bkp.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({auto_clockout_hours:maxh.value})});toast("Saved");}));
     const bb=el("button","btn","Back up now");bb.onclick=async()=>{const r=await api("/api/admin/backup",{method:"POST"});toast(r.ok?"Backup saved: "+r.path:"Error");};
     bkp.appendChild(bb);c3.appendChild(bkp);
-    b.appendChild(c3);
+    SEC.system.appendChild(c3);
 
     const c4=card("Store & wages","");
     const sn=inp("text","Store name");sn.value=s.store_name||"";
@@ -516,11 +524,14 @@
     po.appendChild(poc);po.appendChild(document.createTextNode("Silently photograph each clock in & out (no shutter sound or preview) — anti buddy-punch"));
     c4.appendChild(wp);c4.appendChild(po);
     c4.appendChild(saveBtn("Save",async()=>{await api("/api/admin/settings",{method:"POST",body:JSON.stringify({store_name:sn.value.trim(),wages_placeholder:wpc.checked?"1":"0",photo_on_punch:poc.checked?"1":"0"})});toast("Saved");}));
-    b.appendChild(c4);
+    SEC.system.appendChild(c4);
 
     const c5=card("Lock","");c5.style.borderColor="color-mix(in srgb,var(--crit) 35%,transparent)";
     const lk=el("button","btn","Lock manager console");lk.onclick=()=>{try{sessionStorage.removeItem("tc_tok");}catch(e){}renderLock();};
-    c5.appendChild(lk);b.appendChild(c5);
+    c5.appendChild(lk);SEC.system.appendChild(c5);
+
+    // show only the active sub-section
+    b.appendChild(SEC[S.setTab]||SEC.access);
   }
   function escH(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
   async function renderInventory(b){

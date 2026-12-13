@@ -105,6 +105,9 @@ input,select{font-family:inherit;font-size:1rem}
 .tabs{display:flex;gap:4px;margin-bottom:20px;overflow-x:auto;border-bottom:1px solid var(--line);padding-bottom:0}
 .tab{padding:11px 16px;border-radius:10px 10px 0 0;font-size:14px;font-weight:600;color:var(--muted);white-space:nowrap}
 .tab.on{background:var(--surface);color:var(--fg);border:1px solid var(--line);border-bottom-color:var(--surface)}
+.subtabs{display:flex;gap:7px;margin:0 0 18px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+.subtab{flex:none;padding:8px 14px;border-radius:999px;font-size:13px;font-weight:650;color:var(--muted);background:var(--surface);border:1px solid var(--line);white-space:nowrap;cursor:pointer}
+.subtab.on{background:#d98e2b;border-color:#d98e2b;color:#1a1208}
 .grid{display:grid;gap:14px}
 .stats{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
 .stat{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px}
