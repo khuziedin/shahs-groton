@@ -114,6 +114,8 @@ DEFAULT_SETTINGS = {
     "inv_password": "1234",
     "inv_deadline": "Sunday",
     "inv_order_to": "",
+    # Sunday push: remind the owner to place the weekly Gul-M (Shah's) food order
+    "sunday_order_reminder": "1", "sunday_order_hour": "10", "last_sunday_order_reminder": "",
     "sched_areas": "Kitchen,Front",
     "sched_open": "10:00",
     "sched_close": "23:00",
@@ -4093,6 +4095,19 @@ def scheduler_loop():
                     log_report(con, "weekly_sales", last_mon.isoformat(), ok, msg)
                     if ok:
                         set_setting(con, "last_weekly_sales_report", last_mon.isoformat()); con.commit()
+
+            # --- Sunday push: place the weekly Gul-M (Shah's) food order ---
+            # Fires once on Sunday at/after the set hour (default 10am) so it lands
+            # before noon; self-heals if the tablet was off earlier Sunday.
+            if get_setting(con, "sunday_order_reminder", "1") == "1" and now.weekday() == 6 and now_min >= gi("sunday_order_hour", 10) * 60:
+                wk = now.date().isoformat()
+                if get_setting(con, "last_sunday_order_reminder") != wk:
+                    try:
+                        send_push(con, "Gul-M Shah's order",
+                                  "It's Sunday — place this week's Gul-M (Shah's) food order before noon.")
+                    except Exception:
+                        pass
+                    set_setting(con, "last_sunday_order_reminder", wk); con.commit()
 
             # --- Employee pay stubs ---
             if not via_laptop and get_setting(con, "employee_reports") == "1" and _weekly_reached(now, gi("payroll_day", 2), gi("payroll_hour", 8) * 60 + gi("payroll_min", 5)):

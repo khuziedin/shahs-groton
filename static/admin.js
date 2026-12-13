@@ -559,12 +559,17 @@
     const order=["pos","doordash","ubereats","grubhub"];
     if(Object.keys(chans).length){
       h+='<div class="chgrid">';
+      let anyLogin=false;
       order.forEach(k=>{ if(!chans[k])return; const c=chans[k];
         const good=c.healthy; const val=c.value||""; const err=c.error||"";
+        const needLogin=c.needs_login; if(needLogin)anyLogin=true;
+        const right = good ? (val||"ok")
+          : (needLogin ? '<span class="chbad">⚠ needs re-login</span>' : '<span class="chbad">'+(err||"no data")+'</span>');
         h+='<div class="chrow '+(good?"g":"b")+'"><div class="chn">'+(CHLABEL[k]||k)+'</div>'+
-           '<div class="chv">'+(good?(val||"ok"):('<span class="chbad">'+(err||"no data")+'</span>'))+'</div></div>';
+           '<div class="chv">'+right+'</div></div>';
       });
       h+='</div>';
+      if(anyLogin) h+='<p class="muted small" style="margin:4px 0 0;color:#c9922e">A channel needs you to sign in again — a reload won\'t fix that. Sign in on the laptop, or remotely from your phone (see the remote-access note in your watcher folder).</p>';
     }
     h+='<div class="wbtns">'+
        '<button class="btn sm" data-wc="status">Check now</button>'+
