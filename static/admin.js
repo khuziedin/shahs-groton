@@ -51,10 +51,13 @@
   function show(){
     const root=$("#root"); root.innerHTML="";
     const tabs=el("div","tabs");
-    [["dashboard","Dashboard"],["report","Report"],["timesheet","Timesheet"],["team","Team"],["inventory","Inventory"],["photos","Photos"],["audit","Activity log"],["settings","Settings"]].forEach(([k,label])=>{
+    let activeTabEl=null;
+    [["dashboard","Dashboard"],["report","Report"],["timesheet","Timesheet"],["team","Team"],["inventory","Inventory"],["photos","Photos"],["audit","Activity"],["settings","Settings"]].forEach(([k,label])=>{
       const t=el("button","tab"+(S.tab===k?" on":""),label); t.onclick=()=>{S.tab=k;show();}; tabs.appendChild(t);
+      if(S.tab===k)activeTabEl=t;
     });
     root.appendChild(tabs);
+    if(activeTabEl){try{activeTabEl.scrollIntoView({inline:"center",block:"nearest"});}catch(e){}}
     const body=el("div"); body.id="tabbody"; root.appendChild(body);
     if(S.tab==="dashboard")renderDashboard(body);
     else if(S.tab==="report")renderReport(body);

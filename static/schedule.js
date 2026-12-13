@@ -69,10 +69,11 @@
       ds.forEach(function(s){totMin+=(s.end_min-s.start_min);labor+=(s.end_min-s.start_min)/60*(rate[s.emp_id]||0);if(s.end_min>maxEnd)maxEnd=s.end_min;});
       var dispClose=maxEnd, span=Math.max(1,dispClose-open);
       var isToday=day===todayKey();
-      html+='<div class="day'+(isToday?' today':'')+'">';
+      html+='<div class="day'+(isToday?' today':'')+(ds.length?'':' empty')+'">';
       html+='<div class="dhead"><div class="d">'+esc(dayShort(day))+(isToday?' · today':'')+'</div>'+
-            '<div class="tot">'+ds.length+(ds.length===1?' shift':' shifts')+' · '+(totMin/60).toFixed(1)+'h'+(labor>0?' · $'+Math.round(labor):'')+'</div></div>';
+            '<div class="tot">'+(ds.length?ds.length+(ds.length===1?' shift':' shifts')+' · '+(totMin/60).toFixed(1)+'h'+(labor>0?' · $'+Math.round(labor):''):'—')+'</div></div>';
 
+      if(ds.length){
       html+='<div class="cov">';
       dispAreas.forEach(function(area){
         var col=acol(area);
@@ -95,8 +96,9 @@
       });
       html+='<div class="ticks"><span>'+t12(open)+'</span><span>'+t12(open+Math.round(span/2))+'</span><span>'+t12(dispClose)+'</span></div>';
       html+='</div>';
+      }
 
-      if(!ds.length) html+='<div class="none">No shifts yet.</div>';
+      if(!ds.length) html+='<div class="none">Nobody scheduled yet.</div>';
       else {
         var listAreas=dispAreas.slice();
         ds.forEach(function(s){ if(listAreas.indexOf(s.area)<0) listAreas.push(s.area); });

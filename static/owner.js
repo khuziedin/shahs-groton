@@ -104,7 +104,7 @@
       '</div>';
     if(d.wages_placeholder) html+='<div class="note">Labor $ are estimates — set real wages in Manager → Team for exact numbers.</div>';
 
-    if(d.compare){
+    if(d.compare && (((d.compare.wtd||{}).labor>0)||((d.compare.wtd||{}).prev_labor>0)||((d.compare.today||{}).labor>0)||((d.compare.today||{}).prev_labor>0))){
       html+='<div class="card"><h2>Pace vs last week</h2>';
       html+=paceRow('This week so far', d.compare.wtd, 'at this point last week');
       html+=paceRow('Today so far', d.compare.today, 'same day last week');
@@ -120,16 +120,17 @@
       html+='</div>';
     }
 
-    html+='<div class="card"><h2>This week · '+esc(d.week)+'</h2>';
     var worked=rows.filter(function(r){return r.hrs>0||r.open_now;}).sort(function(a,b){return b.hrs-a.hrs;});
-    if(!worked.length) html+='<div class="empty">No hours recorded yet this week.</div>';
-    else worked.forEach(function(r){
-      html+='<div class="row"'+emp(r.id)+'><div class="nm">'+esc(r.name)+
-        (r.open_now?'<span class="chip on">on now</span>':'')+
-        (r.ot>0?'<span class="chip ot">'+r2(r.ot)+'h OT</span>':'')+
-        '</div><div class="meta">'+r2(r.hrs)+'h · '+money(r.pay)+' ›</div></div>';
-    });
-    html+='</div>';
+    if(worked.length){
+      html+='<div class="card"><h2>Hours by person · '+esc(d.week)+'</h2>';
+      worked.forEach(function(r){
+        html+='<div class="row"'+emp(r.id)+'><div class="nm">'+esc(r.name)+
+          (r.open_now?'<span class="chip on">on now</span>':'')+
+          (r.ot>0?'<span class="chip ot">'+r2(r.ot)+'h OT</span>':'')+
+          '</div><div class="meta">'+r2(r.hrs)+'h · '+money(r.pay)+' ›</div></div>';
+      });
+      html+='</div>';
+    }
 
     if(recent.length){
       html+='<div class="card"><h2>Recent activity</h2>';
