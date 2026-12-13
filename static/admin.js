@@ -202,44 +202,27 @@
     b.innerHTML="";
     const top=el("div","weekbar");top.innerHTML='<div class="wk-lbl">Team<small>'+emps.length+' people</small></div>';
     const add=el("button","btn primary sm","+ Add employee");add.style.marginLeft="auto";add.onclick=async()=>{
+      add.disabled=true;
       const r=await api("/api/admin/employees",{method:"POST",body:JSON.stringify({name:"New employee",pin:nextPin(emps),rate:0,ot_threshold:40})});
-      if(r.ok){toast("Added — set name, PIN & wage");show();}else toast(r.error||"Error");};
+      if(r.ok&&r.id){ location.href="/employee?id="+r.id; } else { add.disabled=false; toast(r.error||"Error"); }
+    };
     top.appendChild(add); b.appendChild(top);
-    emps.forEach(e=>b.appendChild(teamRow(e)));
-    const note=el("p","muted small mt");note.innerHTML="Keep PINs unique. OT rate blank = same as base (no premium). <b>Delete</b> takes someone off your roster (kiosk, schedule, reports). Their past hours stay saved in your records and backups.";
+    const list=el("div","teamlist");
+    emps.forEach(e=>list.appendChild(teamRow(e)));
+    b.appendChild(list);
+    const note=el("p","muted small mt");note.innerHTML="Tap anyone to see their hours, schedule and clock-ins — and to edit their name, PIN, wage, email or remove them.";
     b.appendChild(note);
   }
   function nextPin(emps){for(let n=1001;n<9999;n++){if(!emps.some(e=>String(e.pin)===String(n)))return String(n);}return "0000";}
   function teamRow(e){
-    const row=el("div","teamrow"+(e.active?"":" inactive"));
-    const f=(lab,node)=>{const d=el("div","f");d.innerHTML='<label>'+lab+'</label>';d.appendChild(node);return d;};
-    const name=el("input");name.type="text";name.value=e.name||"";
-    const pin=el("input");pin.type="text";pin.inputMode="numeric";pin.value=e.pin||"";pin.maxLength=6;
-    const rate=el("input");rate.type="number";rate.step="0.01";rate.value=e.rate!=null?e.rate:"";
-    const ot=el("input");ot.type="number";ot.step="0.01";ot.value=e.ot_rate!=null?e.ot_rate:"";ot.placeholder="base";
-    const thr=el("input");thr.type="number";thr.value=e.ot_threshold!=null?e.ot_threshold:40;
-    const email=el("input");email.type="email";email.value=e.email||"";email.placeholder="employee@email.com (for their weekly report)";
-    const ptype=sel([["check","Check (Gusto)"],["cash","Cash"]],e.pay_type||"check");
-    row.appendChild(f("Name",name));row.appendChild(f("PIN",pin));row.appendChild(f("Rate $/hr",rate));row.appendChild(f("OT rate",ot));row.appendChild(f("OT after",thr));
-    const ptF=f("Pay type",ptype);row.appendChild(ptF);
-    const emF=f("Email (their weekly report)",email);emF.style.gridColumn="1/-1";row.appendChild(emF);
-    const actions=el("div","f");actions.innerHTML='<label>&nbsp;</label>';
-    const box=el("div");box.style.display="flex";box.style.gap="6px";
-    const save=el("button","btn sm primary","Save");
-    save.onclick=async()=>{save.disabled=true;
-      const r=await api("/api/admin/employees",{method:"POST",body:JSON.stringify({id:e.id,name:name.value.trim()||e.name,pin:pin.value.trim(),email:email.value.trim(),pay_type:ptype.value,rate:rate.value,ot_rate:ot.value===""?null:ot.value,ot_threshold:thr.value,active:e.active})});
-      if(r.ok){toast("Saved");}else{save.disabled=false;toast(r.error||"Error");}};
-    const act=el("button","btn sm","Delete");act.style.color="var(--crit)";
-    act.onclick=async()=>{
-      if(act.dataset.a){
-        const r=await api("/api/admin/employees/"+e.id,{method:"DELETE"});
-        if(r.ok){toast("Removed "+(e.name||"employee"));show();}else toast(r.error||"Error");
-      }else{
-        act.dataset.a="1";act.textContent="Tap again to remove";act.style.background="var(--crit-dim)";
-        setTimeout(function(){act.dataset.a="";act.textContent="Delete";act.style.background="";},3000);
-      }
-    };
-    box.appendChild(save);box.appendChild(act);actions.appendChild(box);row.appendChild(actions);
+    const row=el("div","teamcard"+(e.active?"":" inactive"));
+    row.onclick=()=>{ location.href="/employee?id="+e.id; };
+    const ini=(e.name||"?").split(" ").map(x=>x[0]).slice(0,2).join("").toUpperCase();
+    const rate=(e.rate!=null&&e.rate!=="")?("$"+(Math.round(e.rate*100)/100)+"/hr"):"no rate set";
+    row.innerHTML='<div class="tcav">'+ini+'</div>'+
+      '<div class="tcmid"><div class="tcname">'+escH(e.name||"Unnamed")+(e.active?"":' <span class="tcoff">inactive</span>')+'</div>'+
+      '<div class="tcmeta">'+(e.pay_type==="cash"?"Cash":"Check")+' · '+rate+(e.email?"":' · <span style="color:#c9922e">no email</span>')+'</div></div>'+
+      '<div class="tcchev">›</div>';
     return row;
   }
 

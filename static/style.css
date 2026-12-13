@@ -155,6 +155,16 @@ input::placeholder{color:var(--faint)}
 .teamrow.inactive{opacity:.55}
 .teamrow .f label{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px}
 @media (max-width:720px){.teamrow{grid-template-columns:1fr 1fr}}
+.teamlist{display:flex;flex-direction:column;gap:9px}
+.teamcard{display:flex;align-items:center;gap:13px;padding:13px 14px;border:1px solid var(--line);border-radius:14px;background:var(--surface);cursor:pointer}
+.teamcard:active{background:#201b14}
+.teamcard.inactive{opacity:.5}
+.tcav{width:44px;height:44px;flex:none;border-radius:50%;background:#3a2f1e;color:#f0d9a8;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px}
+.tcmid{flex:1;min-width:0}
+.tcname{font-size:16px;font-weight:650;color:var(--ink,#f4efe7)}
+.tcoff{font-size:10px;font-weight:800;color:#9a8f80;background:#2a241d;padding:2px 7px;border-radius:999px;margin-left:6px}
+.tcmeta{font-size:12.5px;color:var(--muted);margin-top:2px}
+.tcchev{color:#8a8072;font-size:22px;flex:none}
 .setcard{background:var(--surface);border:1px solid var(--line);border-radius:15px;padding:18px;margin-bottom:16px;max-width:620px}
 .setcard h3{font-size:15px;margin-bottom:4px}
 .setcard p{color:var(--muted);font-size:13px;margin:0 0 14px}

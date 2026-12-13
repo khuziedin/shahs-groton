@@ -1849,11 +1849,13 @@ def api_employee(eid):
     h_week = hours_between(wk_start, now)
     return jsonify({
         "id": eid, "name": e["name"],
+        "pin": (e["pin"] if "pin" in keys else "") or "",
         "email": (e["email"] if "email" in keys else "") or "",
         "phone": (e["phone"] if "phone" in keys else "") or "",
         "active": bool(e["active"]),
-        "pay_type": (e["pay_type"] or "check"),
-        "rate": rate, "ot_rate": (e["ot_rate"] if "ot_rate" in keys else 0) or round(rate * 1.5, 2),
+        "pay_type": (e["pay_type"] if "pay_type" in keys else "check") or "check",
+        "ot_threshold": (e["ot_threshold"] if "ot_threshold" in keys else 40) or 40,
+        "rate": rate, "ot_rate": (e["ot_rate"] if "ot_rate" in keys else None),
         "on_clock": bool(openp), "since": (openp["clock_in"] if openp else None),
         "hours": {"today": hours_between(today_start, now), "week": h_week,
                   "last_week": hours_between(wk_start - 7 * 86400, wk_start)},
@@ -2179,15 +2181,17 @@ def admin_employees():
                     (d.get("name"), pin, email, ptype, float(d.get("rate") or 0), ot_rate,
                      float(d.get("ot_threshold") or 40), 1 if d.get("active", True) else 0, eid))
         audit(con, "admin", "edit_employee", d.get("name", ""))
+        con.commit()
+        return jsonify({"ok": True, "id": eid})
     else:
         mx = con.execute("SELECT COALESCE(MAX(sort_order),0) FROM employees").fetchone()[0]
-        con.execute("""INSERT INTO employees(name,pin,email,pay_type,rate,ot_rate,ot_threshold,active,sort_order,created_at)
+        cur = con.execute("""INSERT INTO employees(name,pin,email,pay_type,rate,ot_rate,ot_threshold,active,sort_order,created_at)
                        VALUES(?,?,?,?,?,?,?,1,?,?)""",
                     (d.get("name", "New employee"), pin, email, ptype, float(d.get("rate") or 0), ot_rate,
                      float(d.get("ot_threshold") or 40), mx + 1, int(time.time())))
         audit(con, "admin", "add_employee", d.get("name", ""))
-    con.commit()
-    return jsonify({"ok": True})
+        con.commit()
+        return jsonify({"ok": True, "id": cur.lastrowid})
 
 @app.route("/api/admin/employees/<int:eid>", methods=["DELETE"])
 def admin_employee_delete(eid):
