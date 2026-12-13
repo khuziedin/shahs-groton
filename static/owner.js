@@ -36,7 +36,31 @@
     if(!r.ok){ root.innerHTML='<div class="loading">Couldn\'t load ('+r.status+').</div>'; return; }
     try{ sres=await fetch('/api/sales/live',{credentials:'same-origin'}); }catch(e){}
     var sales=(sres&&sres.ok)? await sres.json().catch(function(){return null;}) : null;
-    render(await r.json(), sales);
+    var wres=null; try{ wres=await fetch('/api/admin/watcher',{credentials:'same-origin'}); }catch(e){}
+    var watcher=(wres&&wres.ok)? await wres.json().catch(function(){return null;}) : null;
+    render(await r.json(), sales, watcher);
+  }
+
+  var CHL={pos:"POS",doordash:"DoorDash",ubereats:"Uber Eats",grubhub:"Grubhub"};
+  function attentionCard(w, sales){
+    var items=[];
+    if(w && w.last_seen){   // only speak to feed health once the laptop has ever checked in
+      if(!w.online) items.push({t:"Live sales feed is offline",s:"The shop laptop isn’t reporting in.",href:"/admin"});
+      var ch=(w.status&&w.status.channels)||{};
+      Object.keys(ch).forEach(function(k){ if(ch[k] && ch[k].needs_login) items.push({t:(CHL[k]||k)+" needs re-login",s:"Sign in on the laptop — or remotely from your phone.",href:"/admin"}); });
+    }
+    if(sales){
+      var ra=sales.total_ref_amt||0, rn=sales.total_ref_n||0;
+      if(ra>0) items.push({t:money(ra)+" refunded today",s:rn+(rn==1?" refund":" refunds")+" across channels.",href:"/sales"});
+    }
+    if(!items.length) return '';
+    var h='<div class="card attn"><h2>Needs attention</h2>';
+    items.forEach(function(it){
+      h+='<div class="attnrow" onclick="location.href=\''+it.href+'\'"><span class="adot"></span>'+
+         '<div class="atxt"><b>'+esc(it.t)+'</b><span>'+esc(it.s)+'</span></div><span class="chev">›</span></div>';
+    });
+    h+='</div>';
+    return h;
   }
 
   function salesCard(s){
@@ -79,12 +103,13 @@
     return h;
   }
 
-  function render(d, sales){
+  function render(d, sales, watcher){
     document.getElementById('greet').textContent=greeting();
     try{ document.getElementById('store').textContent=d.store||"Shah's Halal — Groton"; }catch(e){}
 
     var on=d.on_now||[], rows=d.rows||[], tot=d.totals||{}, warn=d.ot_warnings||[], recent=d.recent||[];
     var html='';
+    html+=attentionCard(watcher, sales);
     html+=salesCard(sales);
 
     html+='<div class="card hero"><h2><span class="live"></span>On the clock · '+on.length+'</h2>';

@@ -1544,17 +1544,21 @@ def api_sales_live():
     day = request.args.get("day") or _today_key()
     rows = {r["source"]: dict(r) for r in con.execute("SELECT * FROM sales_live WHERE day=?", (day,)).fetchall()}
     out = []
-    tot_net = tot_gross = 0.0; tot_orders = 0
+    tot_net = tot_gross = 0.0; tot_orders = 0; tot_ref_n = 0; tot_ref_amt = 0.0
     for src, label in SALES_SOURCES.items():
         r = rows.get(src)
+        rn = (r.get("ref_n") if r else 0) or 0
+        ra = (r.get("ref_amt") if r else 0) or 0.0
         if r:
             tot_net += r["net"]; tot_gross += r["gross"]; tot_orders += r["orders"]
+            tot_ref_n += rn; tot_ref_amt += ra
         out.append({"source": src, "label": label,
                     "net": r["net"] if r else None, "gross": r["gross"] if r else None,
-                    "orders": r["orders"] if r else None, "updated": r["updated"] if r else None})
+                    "orders": r["orders"] if r else None, "updated": r["updated"] if r else None,
+                    "ref_n": rn, "ref_amt": round(ra, 2)})
     return jsonify({"day": day, "channels": out,
                     "total_net": round(tot_net, 2), "total_gross": round(tot_gross, 2),
-                    "total_orders": tot_orders,
+                    "total_orders": tot_orders, "total_ref_n": tot_ref_n, "total_ref_amt": round(tot_ref_amt, 2),
                     "token_set": bool(get_setting(con, "sales_token", "")),
                     "enabled": get_setting(con, "sales_live", "1") == "1"})
 
