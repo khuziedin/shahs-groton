@@ -1219,7 +1219,67 @@ def api_watcher_status():
                    ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, updated=excluded.updated""",
                 (txt, int(time.time())))
     con.commit()
+    try:
+        _ingest_watcher_reports(con, payload)
+    except Exception:
+        pass
     return jsonify({"ok": True})
+
+def _any_report_enabled(con):
+    return any(get_setting(con, k, "1") == "1" for k in
+               ("daily_sales_report", "daily_report", "weekly_sales_report",
+                "weekly_hours_report", "employee_reports"))
+
+def _ingest_watcher_reports(con, payload):
+    """When the always-on laptop owns email delivery, it reports per-report send
+    results inside its status heartbeat. Mirror those into the tablet's report log
+    (so the owner can see them) and raise a PUSH alert — which does NOT depend on
+    email — when delivery is failing or email was never set up on the laptop."""
+    rep = (payload or {}).get("reports")
+    if not isinstance(rep, dict):
+        return
+    # Mirror each report's latest outcome into report_log, de-duped by its period key.
+    for kind, info in (rep.get("kinds") or {}).items():
+        if not isinstance(info, dict):
+            continue
+        key = str(info.get("key", ""))
+        seen = get_setting(con, "wrep_seen_" + kind, "")
+        if key and key == seen:
+            continue
+        try:
+            log_report(con, kind, key or "-", bool(info.get("ok")),
+                       (info.get("to", "") + (": " + info["msg"] if info.get("msg") else ""))[:200])
+            set_setting(con, "wrep_seen_" + kind, key); con.commit()
+        except Exception:
+            pass
+    # Persist a compact health blob for the UI.
+    try:
+        set_setting(con, "wreports", json.dumps({
+            "email_configured": rep.get("email_configured"),
+            "last_ok": rep.get("last_ok", 0), "last_err": rep.get("last_err", ""),
+            "last_err_at": rep.get("last_err_at", 0), "last_run": rep.get("last_run", 0)}))
+        con.commit()
+    except Exception:
+        pass
+    if not _any_report_enabled(con):
+        return  # owner isn't expecting any reports — stay silent
+    # (1) Email never configured on the laptop -> reports can't send at all.
+    if rep.get("email_configured") is False:
+        if get_setting(con, "wrep_push_noemail", "") != _today_key():
+            send_push(con, "Reports can't email",
+                      "Email isn't set up on the shop laptop, so reports aren't going out. "
+                      "On the laptop, run ADD-EMAIL.bat, then it will catch up.")
+            set_setting(con, "wrep_push_noemail", _today_key()); con.commit()
+        return
+    # (2) A report attempt failed (SMTP/network). Push the fresh failure once — this
+    # reaches the owner even when email itself is the thing that's broken.
+    err_at = float(rep.get("last_err_at") or 0)
+    last_ok = float(rep.get("last_ok") or 0)
+    if err_at and err_at > last_ok and err_at > float(get_setting(con, "wrep_push_errat", "0") or 0):
+        reason = (rep.get("last_err") or "unknown error")[:140]
+        send_push(con, "A report failed to email",
+                  reason + " — the laptop will keep retrying.")
+        set_setting(con, "wrep_push_errat", "%.0f" % err_at); con.commit()
 
 @app.route("/api/watcher/commands", methods=["GET", "POST"])
 def api_watcher_commands():

@@ -48,6 +48,11 @@
       if(!w.online) items.push({t:"Live sales feed is offline",s:"The shop laptop isn’t reporting in.",href:"/admin"});
       var ch=(w.status&&w.status.channels)||{};
       Object.keys(ch).forEach(function(k){ if(ch[k] && ch[k].needs_login) items.push({t:(CHL[k]||k)+" needs re-login",s:"Sign in on the laptop — or remotely from your phone.",href:"/admin"}); });
+      var rp=(w.status&&w.status.reports)||null;
+      if(rp){
+        if(rp.email_configured===false) items.push({t:"Reports can’t email",s:"Email isn’t set up on the laptop — run ADD-EMAIL.bat there.",href:"/admin#reports"});
+        else if(rp.last_err && (rp.last_err_at||0) > (rp.last_ok||0)) items.push({t:"A report failed to send",s:String(rp.last_err).slice(0,80)+" — laptop is retrying.",href:"/admin#reports"});
+      }
     }
     if(sales){
       var ra=sales.total_ref_amt||0, rn=sales.total_ref_n||0;

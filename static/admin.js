@@ -571,6 +571,16 @@
       h+='</div>';
       if(anyLogin) h+='<p class="muted small" style="margin:4px 0 0;color:#c9922e">A channel needs you to sign in again — a reload won\'t fix that. Sign in on the laptop, or remotely from your phone (see the remote-access note in your watcher folder).</p>';
     }
+    // Email reports delivery health (the laptop sends these; this confirms they land).
+    const rp=(w.status&&w.status.reports)||null;
+    if(rp){
+      let cls="ok",txt="";
+      if(rp.email_configured===false){ cls="bad"; txt="Email not set up — run ADD-EMAIL.bat on the laptop"; }
+      else if(rp.last_err && (rp.last_err_at||0)>(rp.last_ok||0)){ cls="bad"; txt="Last report failed: "+String(rp.last_err).slice(0,70); }
+      else if(rp.last_ok){ cls="ok"; txt="Working — last report emailed "+fmtAgo(Math.round(Date.now()/1000 - rp.last_ok)); }
+      else { cls="muted"; txt="No report due yet"; }
+      h+='<div class="wstat '+(cls==="bad"?"bad":(cls==="ok"?"ok":""))+'" style="margin-top:8px"><span class="dot"></span> Email reports — '+txt+'</div>';
+    }
     h+='<div class="wbtns">'+
        '<button class="btn sm" data-wc="status">Check now</button>'+
        '<button class="btn sm" data-wc="refresh">Refresh logins</button>'+
