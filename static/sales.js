@@ -89,7 +89,69 @@
     svg.addEventListener("touchmove",function(e){ if(e.touches[0]) show(e.touches[0].clientX); },{passive:true});
     svg.addEventListener("touchend",hide);
   }
-  function wireCharts(){ Object.keys(CHARTS).forEach(drawChart); }
+  // ---- interactive bar chart (orders by channel) ----
+  var BARS = {}, barSeq = 0;
+  function barsHTML(payload){
+    var id = "bc" + (++barSeq); BARS[id] = payload;
+    return '<div class="bc" id="'+id+'"><div class="ictip"></div><svg></svg></div>';
+  }
+  function drawBars(id){
+    var el=document.getElementById(id); if(!el) return; var p=BARS[id]; if(!p) return;
+    var svg=el.querySelector("svg"), tip=el.querySelector(".ictip");
+    var W=el.clientWidth||324, H=p.h||190, padT=24, padB=40, padL=6, padR=6;
+    var bars=p.bars, n=bars.length; if(!n) return;
+    var innerW=W-padL-padR, innerH=H-padT-padB;
+    var mx=Math.max.apply(null, bars.map(function(b){return b.v;}).concat([1]));
+    var gap=Math.min(18, innerW*0.06), bw=(innerW-gap*(n-1))/n;
+    var s='<svg viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'" xmlns="http://www.w3.org/2000/svg">';
+    bars.forEach(function(b,i){
+      var x=padL+i*(bw+gap), bh=Math.max(3, b.v/mx*innerH), y=padT+innerH-bh;
+      s+='<rect class="bcbar" data-i="'+i+'" x="'+x.toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+bh.toFixed(1)+'" rx="7" fill="'+b.color+'"/>';
+      s+='<text x="'+(x+bw/2).toFixed(1)+'" y="'+(y-7)+'" text-anchor="middle" font-size="14" font-weight="800" fill="#f4efe7" font-family="IBM Plex Sans,sans-serif">'+num(b.v)+'</text>';
+      s+='<text x="'+(x+bw/2).toFixed(1)+'" y="'+(H-20)+'" text-anchor="middle" font-size="11.5" font-weight="600" fill="#cfc6b8" font-family="IBM Plex Sans,sans-serif">'+esc(b.label)+'</text>';
+      if(b.sub) s+='<text x="'+(x+bw/2).toFixed(1)+'" y="'+(H-6)+'" text-anchor="middle" font-size="10" fill="#8a8072" font-family="IBM Plex Sans,sans-serif">'+esc(b.sub)+'</text>';
+    });
+    s+='</svg>'; svg.outerHTML=s; svg=el.querySelector("svg");
+    var rects=svg.querySelectorAll(".bcbar");
+    function show(r){ var i=+r.getAttribute("data-i"), b=bars[i];
+      tip.innerHTML='<div style="color:'+b.color+';font-weight:700;margin-bottom:3px">'+esc(b.label)+'</div>'+b.tip;
+      tip.style.opacity="1";
+      var bx=parseFloat(r.getAttribute("x"))+parseFloat(r.getAttribute("width"))/2;
+      var rr=svg.getBoundingClientRect(); var tx=bx/W*rr.width;
+      tip.style.left=Math.max(46,Math.min(rr.width-46,tx))+"px"; tip.style.top="0px";
+      [].forEach.call(rects,function(o){ o.style.opacity=(o===r)?"1":"0.4"; });
+    }
+    function hide(){ tip.style.opacity="0"; [].forEach.call(rects,function(o){o.style.opacity="1";}); }
+    [].forEach.call(rects,function(r){
+      r.style.cursor="pointer";
+      r.addEventListener("mouseenter",function(){show(r);});
+      r.addEventListener("touchstart",function(e){show(r);},{passive:true});
+    });
+    svg.addEventListener("mouseleave",hide);
+    svg.addEventListener("touchend",function(){ setTimeout(hide,1800); });
+  }
+  function wireCharts(){ Object.keys(CHARTS).forEach(drawChart); Object.keys(BARS).forEach(drawBars); }
+
+  // Orders-by-channel card (interactive): one bar per channel, tap for ticket + net.
+  function ordersCard(channels){
+    var chans=(channels||[]).filter(function(c){return (c.orders||0)>0;});
+    if(!chans.length) return '';
+    chans=chans.slice().sort(function(a,b){return (b.orders||0)-(a.orders||0);});
+    var SHORT={pos:"POS",doordash:"DoorDash",ubereats:"Uber",grubhub:"Grubhub"};
+    var totalOrders=chans.reduce(function(s,c){return s+(c.orders||0);},0);
+    var bars=chans.map(function(c){
+      var aov=c.orders?(c.gross||c.net||0)/c.orders:0;
+      var tip='<div class="btrow"><span>Orders</span><b>'+num(c.orders)+'</b></div>'+
+              '<div class="btrow"><span>Ticket size</span><b>'+money2(aov)+'</b></div>'+
+              '<div class="btrow"><span>Net sales</span><b>'+money2(c.net||0)+'</b></div>'+
+              (c.ref_n?'<div class="btrow"><span>Refunds</span><b style="color:#e2685a">'+c.ref_n+'</b></div>':'');
+      return {label:(SHORT[c.source]||c.label), color:(COL[c.source]||"#888"),
+              v:c.orders, sub:money2(aov)+"/order", tip:tip};
+    });
+    return '<div class="card"><h2>Orders by channel</h2>'+
+           '<div class="osub">'+num(totalOrders)+' orders total · tap a bar for ticket size &amp; net</div>'+
+           barsHTML({bars:bars, h:200})+'</div>';
+  }
 
   function rankedBars(items){
     var mx=items.reduce(function(m,x){return Math.max(m,x.v);},0)||1, h="";
@@ -188,6 +250,8 @@
     }
     html+='</div>';
 
+    html+=ordersCard(todayRow.channels);
+
     html+='<div class="card"><h2>'+(isToday?"Today":"That day")+' by channel</h2><div style="margin-top:2px">'+dayChannels(todayRow)+'</div></div>';
 
     if(histCache&&histCache.days){
@@ -252,6 +316,7 @@
     html+='<div class="card"><h2>Net by day — this week vs last</h2>'+
       chartHTML({labels:WD1,full:full,series:[{name:"This week",color:GOLD,vals:a},{name:"Last week",color:LAST,vals:b,dash:true}],fmt:"money"})+'</div>';
 
+    html+=ordersCard((data.cur&&data.cur.channels)||[]);
     html+=channelMix(data);
 
     var best=null; days.forEach(function(x){ if(x.has&&(!best||x.net>best.net)) best=x; });
@@ -308,6 +373,7 @@
       }
     }
 
+    html+=ordersCard((data.cur&&data.cur.channels)||[]);
     html+=channelMix(data);
 
     var wmap={};
