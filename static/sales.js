@@ -35,8 +35,8 @@
   // ===== interactive chart registry =====
   var CHARTS = {}, chartSeq = 0;
   // payload: {labels:[], series:[{name,color,vals:[]|null]}], fmt:'money'|'int', x:'idx'}
-  function chartHTML(payload){
-    var id = "ic" + (++chartSeq);
+  function chartHTML(payload, fixedId){
+    var id = fixedId || ("ic" + (++chartSeq));
     CHARTS[id] = payload;
     var legend = payload.series.filter(function(s){return s.name;}).map(function(s){
       return '<span><i style="background:'+s.color+(s.dash?';opacity:.9':'')+'"></i>'+esc(s.name)+'</span>';
@@ -60,7 +60,7 @@
       var pts=ser.vals, d="",started=false,fx=0,lx=0;
       for(var i=0;i<pts.length;i++){ if(pts[i]==null) continue; var x=X(i),y=Y(pts[i]);
         d+=(started?"L":"M")+" "+x.toFixed(1)+" "+y.toFixed(1)+" "; if(!started){fx=x;started=true;} lx=x; }
-      if(si===0 && d){ s+='<path d="'+d+'L '+lx.toFixed(1)+' '+(padT+innerH)+' L '+fx.toFixed(1)+' '+(padT+innerH)+' Z" fill="url(#g'+id+')"/>'; }
+      if(si===0 && d && !p.noArea){ s+='<path d="'+d+'L '+lx.toFixed(1)+' '+(padT+innerH)+' L '+fx.toFixed(1)+' '+(padT+innerH)+' Z" fill="url(#g'+id+')"/>'; }
       if(d){ s+='<path d="'+d+'" fill="none" stroke="'+ser.color+'" stroke-width="'+(si===0?2.6:2)+'"'+(ser.dash?' stroke-dasharray="5 4"':'')+' stroke-linejoin="round"/>'; }
     });
     // dots on primary
@@ -89,68 +89,66 @@
     svg.addEventListener("touchmove",function(e){ if(e.touches[0]) show(e.touches[0].clientX); },{passive:true});
     svg.addEventListener("touchend",hide);
   }
-  // ---- interactive bar chart (orders by channel) ----
-  var BARS = {}, barSeq = 0;
-  function barsHTML(payload){
-    var id = "bc" + (++barSeq); BARS[id] = payload;
-    return '<div class="bc" id="'+id+'"><div class="ictip"></div><svg></svg></div>';
-  }
-  function drawBars(id){
-    var el=document.getElementById(id); if(!el) return; var p=BARS[id]; if(!p) return;
-    var svg=el.querySelector("svg"), tip=el.querySelector(".ictip");
-    var W=el.clientWidth||324, H=p.h||190, padT=24, padB=40, padL=6, padR=6;
-    var bars=p.bars, n=bars.length; if(!n) return;
-    var innerW=W-padL-padR, innerH=H-padT-padB;
-    var mx=Math.max.apply(null, bars.map(function(b){return b.v;}).concat([1]));
-    var gap=Math.min(18, innerW*0.06), bw=(innerW-gap*(n-1))/n;
-    var s='<svg viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'" xmlns="http://www.w3.org/2000/svg">';
-    bars.forEach(function(b,i){
-      var x=padL+i*(bw+gap), bh=Math.max(3, b.v/mx*innerH), y=padT+innerH-bh;
-      s+='<rect class="bcbar" data-i="'+i+'" x="'+x.toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+bh.toFixed(1)+'" rx="7" fill="'+b.color+'"/>';
-      s+='<text x="'+(x+bw/2).toFixed(1)+'" y="'+(y-7)+'" text-anchor="middle" font-size="14" font-weight="800" fill="#f4efe7" font-family="IBM Plex Sans,sans-serif">'+num(b.v)+'</text>';
-      s+='<text x="'+(x+bw/2).toFixed(1)+'" y="'+(H-20)+'" text-anchor="middle" font-size="11.5" font-weight="600" fill="#cfc6b8" font-family="IBM Plex Sans,sans-serif">'+esc(b.label)+'</text>';
-      if(b.sub) s+='<text x="'+(x+bw/2).toFixed(1)+'" y="'+(H-6)+'" text-anchor="middle" font-size="10" fill="#8a8072" font-family="IBM Plex Sans,sans-serif">'+esc(b.sub)+'</text>';
-    });
-    s+='</svg>'; svg.outerHTML=s; svg=el.querySelector("svg");
-    var rects=svg.querySelectorAll(".bcbar");
-    function show(r){ var i=+r.getAttribute("data-i"), b=bars[i];
-      tip.innerHTML='<div style="color:'+b.color+';font-weight:700;margin-bottom:3px">'+esc(b.label)+'</div>'+b.tip;
-      tip.style.opacity="1";
-      var bx=parseFloat(r.getAttribute("x"))+parseFloat(r.getAttribute("width"))/2;
-      var rr=svg.getBoundingClientRect(); var tx=bx/W*rr.width;
-      tip.style.left=Math.max(46,Math.min(rr.width-46,tx))+"px"; tip.style.top="0px";
-      [].forEach.call(rects,function(o){ o.style.opacity=(o===r)?"1":"0.4"; });
-    }
-    function hide(){ tip.style.opacity="0"; [].forEach.call(rects,function(o){o.style.opacity="1";}); }
-    [].forEach.call(rects,function(r){
-      r.style.cursor="pointer";
-      r.addEventListener("mouseenter",function(){show(r);});
-      r.addEventListener("touchstart",function(e){show(r);},{passive:true});
-    });
-    svg.addEventListener("mouseleave",hide);
-    svg.addEventListener("touchend",function(){ setTimeout(hide,1800); });
-  }
-  function wireCharts(){ Object.keys(CHARTS).forEach(drawChart); Object.keys(BARS).forEach(drawBars); }
+  function wireCharts(){ Object.keys(CHARTS).forEach(drawChart); }
 
-  // Orders-by-channel card (interactive): one bar per channel, tap for ticket + net.
+  var SHORT={pos:"POS",doordash:"DoorDash",ubereats:"Uber",grubhub:"Grubhub"};
+  // Orders-by-channel: a clean breakdown — orders, avg price/order, share.
   function ordersCard(channels){
     var chans=(channels||[]).filter(function(c){return (c.orders||0)>0;});
     if(!chans.length) return '';
     chans=chans.slice().sort(function(a,b){return (b.orders||0)-(a.orders||0);});
-    var SHORT={pos:"POS",doordash:"DoorDash",ubereats:"Uber",grubhub:"Grubhub"};
     var totalOrders=chans.reduce(function(s,c){return s+(c.orders||0);},0);
-    var bars=chans.map(function(c){
+    var totGross=chans.reduce(function(s,c){return s+(c.gross||c.net||0);},0);
+    var h='<div class="card"><h2>Orders by channel</h2>'+
+          '<div class="osub">'+num(totalOrders)+' orders · '+money2(totalOrders?totGross/totalOrders:0)+' avg across all channels</div>'+
+          '<div class="obk">';
+    chans.forEach(function(c){
       var aov=c.orders?(c.gross||c.net||0)/c.orders:0;
-      var tip='<div class="btrow"><span>Orders</span><b>'+num(c.orders)+'</b></div>'+
-              '<div class="btrow"><span>Ticket size</span><b>'+money2(aov)+'</b></div>'+
-              '<div class="btrow"><span>Net sales</span><b>'+money2(c.net||0)+'</b></div>'+
-              (c.ref_n?'<div class="btrow"><span>Refunds</span><b style="color:#e2685a">'+c.ref_n+'</b></div>':'');
-      return {label:(SHORT[c.source]||c.label), color:(COL[c.source]||"#888"),
-              v:c.orders, sub:money2(aov)+"/order", tip:tip};
+      var share=totalOrders?Math.round(c.orders/totalOrders*100):0;
+      h+='<div class="obr">'+
+           '<span class="obdot" style="background:'+(COL[c.source]||"#888")+'"></span>'+
+           '<div class="obmid"><div class="obn">'+esc(SHORT[c.source]||c.label)+
+             (c.ref_n?' <span class="obref">'+c.ref_n+' ref</span>':'')+'</div>'+
+             '<div class="obsub">'+share+'% of orders · '+money2(c.net||0)+' net</div></div>'+
+           '<div class="obr2"><div class="obcnt">'+num(c.orders)+'</div>'+
+             '<div class="obavg">'+money2(aov)+'/order</div></div>'+
+         '</div>';
     });
-    return '<div class="card"><h2>Orders by channel</h2>'+
-           '<div class="osub">'+num(totalOrders)+' orders total · tap a bar for ticket size &amp; net</div>'+
-           barsHTML({bars:bars, h:200})+'</div>';
+    h+='</div></div>';
+    return h;
+  }
+
+  // ---- hourly line graph, filterable by channel ----
+  var HOURLY=null, hourSel="all";
+  function hourSeg(){
+    if(!HOURLY || !HOURLY.sources || !HOURLY.sources.length) return '';
+    var opts=[{k:"all",label:"All"}].concat(HOURLY.sources.map(function(s){return {k:s,label:SHORT[s]||s};}));
+    return '<div class="seg hseg" id="hseg">'+opts.map(function(o){
+      return '<button data-h="'+o.k+'"'+(o.k===hourSel?' class="on"':'')+'>'+esc(o.label)+'</button>';
+    }).join('')+'</div>';
+  }
+  function drawHourly(){
+    var box=document.getElementById("hourchart"); if(!box) return;
+    if(!HOURLY || !HOURLY.has){ box.innerHTML='<div class="note" style="padding:14px 0">Building today\'s hourly curve from the live feed — it fills in through the day as orders come in.</div>'; return; }
+    var labs=HOURLY.combined.map(function(c,h){return (h%3===0)?hourLabel(h):null;});
+    var full=HOURLY.combined.map(function(c,h){return hourLabel(h);});
+    var series;
+    if(hourSel==="all"){
+      series=HOURLY.sources.map(function(s){ return {name:SHORT[s]||s, color:COL[s]||"#888", vals:HOURLY.channels[s].map(function(c){return c.net;})}; });
+    } else {
+      var arr=(HOURLY.channels[hourSel]||[]).map(function(c){return c.net;});
+      series=[{name:SHORT[hourSel]||hourSel, color:COL[hourSel]||GOLD, vals:arr}];
+    }
+    box.innerHTML=chartHTML({labels:labs, full:full, denseX:true, series:series, fmt:"money", noArea:(hourSel==="all")}, "ichour");
+    drawChart("ichour");
+  }
+  function wireHourSeg(){
+    var seg=document.getElementById("hseg"); if(!seg) return;
+    seg.addEventListener("click",function(e){ var b=e.target.closest("button"); if(!b) return;
+      hourSel=b.getAttribute("data-h");
+      [].forEach.call(seg.querySelectorAll("button"),function(x){ x.classList.toggle("on", x===b); });
+      drawHourly();
+    });
   }
 
   function rankedBars(items){
@@ -237,18 +235,13 @@
       cmpTile("Week to date", wtdNet, lastWtdNet)+
       cmpTile("Month to date", mtdNet, lastMtdNet)+'</div>';
 
-    // time-of-day chart (the headline graph)
-    html+='<div class="card"><h2>'+(isToday?"Sales by hour — today":"Sales by hour")+'</h2>';
-    if(hourly && hourly.has){
-      var vals=hourly.combined.map(function(c){return c.net;});
-      var labs=hourly.combined.map(function(c,h){return (h%3===0)?hourLabel(h):null;});
-      var full=hourly.combined.map(function(c,h){return hourLabel(h)+" — "+num(c.orders)+" orders";});
-      html+=chartHTML({labels:labs, full:full, denseX:true, series:[{name:"Net",color:GOLD,vals:vals}], fmt:"money"});
-      if(hourly.peak_hour!=null) html+='<div class="hrpeak">Busiest hour so far: <b style="color:#e7ddcd">'+hourLabel(hourly.peak_hour)+'–'+hourLabel((hourly.peak_hour+1)%24)+'</b></div>';
-    } else {
-      html+='<div class="note" style="padding:14px 0">Building today\'s hourly curve from the live feed — it fills in through the day as orders come in.</div>';
-    }
-    html+='</div>';
+    // time-of-day chart (the headline graph) — filterable by channel
+    HOURLY=hourly;
+    if(hourSel!=="all" && !(hourly && hourly.channels && hourly.channels[hourSel])) hourSel="all";
+    html+='<div class="card"><h2>'+(isToday?"Sales by hour — today":"Sales by hour")+'</h2>'+
+      hourSeg()+'<div id="hourchart"></div>'+
+      ((hourly && hourly.peak_hour!=null)?'<div class="hrpeak">Busiest hour so far: <b style="color:#e7ddcd">'+hourLabel(hourly.peak_hour)+'–'+hourLabel((hourly.peak_hour+1)%24)+'</b></div>':'')+
+      '</div>';
 
     html+=ordersCard(todayRow.channels);
 
@@ -270,6 +263,7 @@
     }
     html+=actions("day");
     pane.innerHTML=html;
+    drawHourly(); wireHourSeg();
   }
   function cmpTile(label,cur,base){
     var p=pct(cur,base);
@@ -425,7 +419,8 @@
     var pv=document.getElementById("navPrev"), nx=document.getElementById("navNext");
     if(pv) pv.onclick=function(){ anchor=(mode==="day")?addDays(anchor,-1):(mode==="week")?addDays(anchor,-7):new Date(anchor.getFullYear(),anchor.getMonth()-1,15,12); open={}; load(); };
     if(nx) nx.onclick=function(){ if(nx.disabled)return; anchor=(mode==="day")?addDays(anchor,1):(mode==="week")?addDays(anchor,7):new Date(anchor.getFullYear(),anchor.getMonth()+1,15,12); open={}; load(); };
-    [].forEach.call(pane.querySelectorAll(".dhead"),function(hd){ hd.onclick=function(){ var el=hd.parentNode, day=el.getAttribute("data-day"); open[day]=!open[day]; el.classList.toggle("open"); }; });
+    // Tap a day -> open its full Daily view (hero, hourly, channels + vs same day last week).
+    [].forEach.call(pane.querySelectorAll(".dhead"),function(hd){ hd.onclick=function(){ var el=hd.parentNode, day=el.getAttribute("data-day"); if(!day) return; mode="day"; anchor=D(day); open={}; load(); window.scrollTo({top:0,behavior:"smooth"}); }; });
     [].forEach.call(pane.querySelectorAll(".wkrow"),function(w){ w.onclick=function(){ mode="week"; anchor=D(w.getAttribute("data-mon")); open={}; load(); window.scrollTo({top:0,behavior:"smooth"}); }; });
     var md=document.getElementById("mailDaily");
     if(md) md.onclick=async function(){ md.disabled=true; var o=md.textContent; md.textContent="Sending…";
