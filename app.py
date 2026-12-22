@@ -1223,7 +1223,51 @@ def api_watcher_status():
         _ingest_watcher_reports(con, payload)
     except Exception:
         pass
+    try:
+        _ingest_watcher_channels(con, payload)
+    except Exception:
+        pass
     return jsonify({"ok": True})
+
+def _ingest_watcher_channels(con, payload):
+    """Push the owner's phone the moment a sales channel logs out and can't sign
+    itself back in — so a dead feed is caught in seconds, not discovered hours
+    later. A channel that can auto-login is given a short grace period first; one
+    that needs a human (2FA/CAPTCHA) or has no stored login is alerted right away."""
+    chans = (payload or {}).get("channels")
+    if not isinstance(chans, dict):
+        return
+    NAMES = {"pos": "POS", "doordash": "DoorDash", "ubereats": "Uber Eats", "grubhub": "Grubhub"}
+    for key, c in chans.items():
+        if not isinstance(c, dict):
+            continue
+        needs_login = bool(c.get("needs_login"))
+        human = (c.get("needs_human") or "").strip()
+        can_auto = bool(c.get("has_autologin"))
+        if not (needs_login or human):
+            # Channel is fine now — clear any standing alert dedup so a future drop re-alerts.
+            if get_setting(con, "wchan_alert_" + key, ""):
+                set_setting(con, "wchan_alert_" + key, ""); con.commit()
+            continue
+        # Decide whether to alert yet. If it can auto-login and no human is needed,
+        # give it ~5 min to heal itself before bothering the owner.
+        age = c.get("last_ok_age_sec")
+        if can_auto and not human and isinstance(age, (int, float)) and age < 300:
+            continue
+        # Dedup: one push per outage (reset above when the channel recovers).
+        stamp = human or ("needs_login" if needs_login else "")
+        if get_setting(con, "wchan_alert_" + key, "") == stamp:
+            continue
+        name = NAMES.get(key, key)
+        if human:
+            body = name + " needs you to finish signing in (" + human + "). Open the app to sign in remotely."
+        else:
+            body = name + " is logged out and isn't coming back on its own. Open the app to sign in remotely."
+        try:
+            send_push(con, name + " needs sign-in", body)
+            set_setting(con, "wchan_alert_" + key, stamp); con.commit()
+        except Exception:
+            pass
 
 def _any_report_enabled(con):
     return any(get_setting(con, k, "1") == "1" for k in
