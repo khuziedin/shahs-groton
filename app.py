@@ -3212,15 +3212,27 @@ def api_sched_email():
 @app.route("/t/o/<token>")
 def sched_open_pixel(token):
     """Open-tracking beacon hit by the recipient's mail client. Records the open and
-    returns a 1x1 transparent GIF. Public (no auth) and must never error-page."""
+    returns a 1x1 transparent GIF. Public (no auth) and must never error-page.
+
+    Guards against FALSE opens: mail providers and security scanners fetch images at
+    delivery time (not a human), and crawlers/proxies have tell-tale user-agents. We
+    always count the raw ping, but only mark 'opened' for a fetch that (a) happens
+    well after the send and (b) isn't an obvious bot — so 'opened' means a person."""
     try:
         con = db()
         now = int(time.time())
-        con.execute("""UPDATE sched_sends
-                       SET opened_at = CASE WHEN opened_at=0 THEN ? ELSE opened_at END,
-                           last_open = ?, opens = opens + 1
-                       WHERE token = ?""", (now, now, token))
-        con.commit()
+        ua = (request.headers.get("User-Agent", "") or "")
+        row = con.execute("SELECT sent_at, opened_at FROM sched_sends WHERE token=?", (token,)).fetchone()
+        if row:
+            con.execute("UPDATE sched_sends SET last_open=?, opens=opens+1 WHERE token=?", (now, token))
+            prefetch = (now - (row["sent_at"] or 0)) < 90      # scanned/prefetched at delivery
+            bot = re.search(r"bot\b|crawler|spider|preview|scan|curl|wget|python|Go-http|"
+                            r"facebookexternalhit|Slackbot|Twitterbot|HeadlessChrome|"
+                            r"Proofpoint|Barracuda|Mimecast|Symantec|Microsoft Office Existence",
+                            ua, re.I)
+            if (not row["opened_at"]) and (not prefetch) and (not bot):
+                con.execute("UPDATE sched_sends SET opened_at=? WHERE token=?", (now, token))
+            con.commit()
     except Exception:
         pass
     gif = (b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00!"

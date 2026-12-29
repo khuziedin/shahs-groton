@@ -247,10 +247,17 @@
                   opened+' of '+j.rows.length+' opened';
     j.rows.forEach(function(r){
       var el=root.querySelector('.emstat[data-estat="'+r.emp_id+'"]'); if(!el) return;
-      if(!r.ok){ el.className="emstat bad"; el.textContent="✗ Didn’t send"+(r.err?" ("+r.err+")":""); el.title="Attempted "+stamp(r.sent_at); }
-      else if(r.opened_at){ el.className="emstat ok"; el.textContent="✓ Opened "+whenStr(r.opened_at);
-        el.title="Sent "+stamp(r.sent_at)+"  •  Opened "+stamp(r.opened_at)+(r.opens>1?"  •  "+r.opens+" views":""); }
-      else { el.className="emstat wait"; el.textContent="Sent "+whenStr(r.sent_at)+" · not opened yet"; el.title="Sent "+stamp(r.sent_at); }
+      el.className="emstat"; el.title="";
+      if(!r.ok){
+        el.innerHTML='<div class="emopen bad">✗ Didn’t send'+(r.err?" ("+esc(r.err)+")":"")+'</div>'+
+                     '<div class="emsent">Tried '+stamp(r.sent_at)+'</div>';
+      } else {
+        var sent='<div class="emsent">Sent '+stamp(r.sent_at)+'</div>';
+        var open = r.opened_at
+          ? '<div class="emopen ok">✓ Opened '+stamp(r.opened_at)+(r.opens>1?' · '+r.opens+' views':'')+'</div>'
+          : '<div class="emopen wait">• Not opened yet</div>';
+        el.innerHTML=sent+open;
+      }
     });
   }
 
