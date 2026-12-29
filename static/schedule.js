@@ -226,6 +226,13 @@
     return days[d.getDay()]+" "+(d.getMonth()+1)+"/"+d.getDate()+" "+
            d.toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
   }
+  // Exact clock time, e.g. "Mon 12/29, 1:34 AM" — the "sent from my end" stamp.
+  function stamp(ts){
+    if(!ts) return "";
+    var d=new Date(ts*1000), days=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+    return days[d.getDay()]+" "+(d.getMonth()+1)+"/"+d.getDate()+", "+
+           d.toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
+  }
   async function loadSends(){
     var sum=$("#sendsum"); if(!sum) return;
     var j; try{ j=await (await fetch("/api/sched/sends?week="+encodeURIComponent(WEEK),{credentials:"same-origin"})).json(); }
@@ -236,13 +243,14 @@
     if(!j||!j.rows||!j.rows.length){ sum.className="sendsum none"; sum.textContent="Schedule not emailed for this week yet."; return; }
     var opened=j.rows.filter(function(r){return r.opened_at;}).length;
     sum.className="sendsum";
-    sum.innerHTML='<b>Emailed '+whenStr(j.last_sent)+'</b> · '+j.sent_count+' delivered · '+
+    sum.innerHTML='<b>Emailed '+stamp(j.last_sent)+'</b><br>'+j.sent_count+' delivered · '+
                   opened+' of '+j.rows.length+' opened';
     j.rows.forEach(function(r){
       var el=root.querySelector('.emstat[data-estat="'+r.emp_id+'"]'); if(!el) return;
-      if(!r.ok){ el.className="emstat bad"; el.textContent="✗ Didn’t send"+(r.err?" ("+r.err+")":""); }
-      else if(r.opened_at){ el.className="emstat ok"; el.textContent="✓ Opened "+whenStr(r.opened_at); }
-      else { el.className="emstat wait"; el.textContent="Sent "+whenStr(r.sent_at)+" · not opened yet"; }
+      if(!r.ok){ el.className="emstat bad"; el.textContent="✗ Didn’t send"+(r.err?" ("+r.err+")":""); el.title="Attempted "+stamp(r.sent_at); }
+      else if(r.opened_at){ el.className="emstat ok"; el.textContent="✓ Opened "+whenStr(r.opened_at);
+        el.title="Sent "+stamp(r.sent_at)+"  •  Opened "+stamp(r.opened_at)+(r.opens>1?"  •  "+r.opens+" views":""); }
+      else { el.className="emstat wait"; el.textContent="Sent "+whenStr(r.sent_at)+" · not opened yet"; el.title="Sent "+stamp(r.sent_at); }
     });
   }
 

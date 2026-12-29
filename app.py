@@ -157,9 +157,14 @@ SEED_RATIOS = [
 
 def db():
     if "db" not in g:
-        g.db = sqlite3.connect(DB)
+        # timeout=10 -> wait up to 10s for a lock instead of throwing "database is
+        # locked". With several writers (watcher heartbeat, punches, email-open
+        # pixels, the scheduler) this is what keeps concurrent writes from failing.
+        g.db = sqlite3.connect(DB, timeout=10)
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys=ON")
+        g.db.execute("PRAGMA busy_timeout=10000")
+        g.db.execute("PRAGMA synchronous=NORMAL")   # safe + fast under WAL
     return g.db
 
 @app.teardown_appcontext
@@ -170,6 +175,12 @@ def _close(e=None):
 
 def init_db():
     con = sqlite3.connect(DB)
+    # WAL lets readers run while a write is in progress — far fewer lock stalls on a
+    # busy tablet. It's a one-time persistent setting on the DB file.
+    try:
+        con.execute("PRAGMA journal_mode=WAL")
+    except Exception:
+        pass
     con.executescript("""
     CREATE TABLE IF NOT EXISTS employees(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
