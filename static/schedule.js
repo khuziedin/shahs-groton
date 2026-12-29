@@ -60,8 +60,7 @@
 
     var html='<div class="topacts">'+
       '<button class="btn" id="copywk">⧉ Copy last week</button>'+
-      '<button class="btn" id="emailwk">✉ Email week to staff</button></div>'+
-      '<div id="sendstatus"></div>';
+      '<button class="btn" id="emailwk">✉ Email week to staff</button></div>';
 
     days.forEach(function(day){
       var dd=parseD(day), wknd=(dd.getDay()===5||dd.getDay()===6), oClose=wknd?closeWe:closeWk;
@@ -131,9 +130,11 @@
     var sumRows=Object.keys(perEmp).map(function(id){return {id:id,name:nameOf[id]||"—",mins:perEmp[id]};}).sort(function(a,b){return b.mins-a.mins;});
     html+='<div class="day summary"><div class="dhead"><div class="d">Week totals</div>'+
           '<div class="tot">'+(grandMin/60).toFixed(1)+'h'+(grandLabor>0?' · $'+Math.round(grandLabor):'')+'</div></div>';
+    html+='<div id="sendsum" class="sendsum">Checking schedule emails…</div>';
     if(!sumRows.length) html+='<div class="none">No shifts scheduled this week.</div>';
     else sumRows.forEach(function(r){
-      html+='<div class="sumrow"><div class="nm">'+esc(r.name)+'</div>'+
+      html+='<div class="sumrow"><div class="nm"><div class="nmtop">'+esc(r.name)+'</div>'+
+            '<div class="emstat" data-estat="'+r.id+'">—</div></div>'+
             '<div class="mt">'+(r.mins/60).toFixed(1)+'h'+(rate[r.id]?' · $'+Math.round(r.mins/60*rate[r.id]):'')+
             '<button class="embtn" data-eid="'+r.id+'" data-nm="'+esc(r.name)+'" title="Email this person their schedule">✉</button></div></div>';
     });
@@ -226,22 +227,23 @@
            d.toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
   }
   async function loadSends(){
-    var box=$("#sendstatus"); if(!box) return;
+    var sum=$("#sendsum"); if(!sum) return;
     var j; try{ j=await (await fetch("/api/sched/sends?week="+encodeURIComponent(WEEK),{credentials:"same-origin"})).json(); }
-    catch(e){ return; }
-    if(!j||!j.rows||!j.rows.length){ box.innerHTML='<div class="sbanner none">Not sent for this week yet.</div>'; return; }
+    catch(e){ sum.textContent=""; return; }
+    // Clear every row to the default first, then fill the ones we have a record for.
+    Array.prototype.forEach.call(root.querySelectorAll(".emstat"),function(el){
+      el.className="emstat none"; el.textContent="Not emailed yet"; });
+    if(!j||!j.rows||!j.rows.length){ sum.className="sendsum none"; sum.textContent="Schedule not emailed for this week yet."; return; }
     var opened=j.rows.filter(function(r){return r.opened_at;}).length;
-    var head='<div class="sbanner"><b>Sent '+whenStr(j.last_sent)+'</b> · '+j.sent_count+' delivered · '+
-             opened+'/'+j.rows.length+' opened</div>';
-    var rows=j.rows.map(function(r){
-      var st, cls;
-      if(!r.ok){ st="✗ send failed"; cls="bad"; }
-      else if(r.opened_at){ st="✓ opened "+whenStr(r.opened_at); cls="ok"; }
-      else { st="• not opened yet"; cls="wait"; }
-      return '<div class="srow '+cls+'"><span class="sn">'+esc(r.name)+'</span>'+
-             '<span class="ss">'+st+'</span></div>';
-    }).join("");
-    box.innerHTML=head+'<div class="slist">'+rows+'</div>';
+    sum.className="sendsum";
+    sum.innerHTML='<b>Emailed '+whenStr(j.last_sent)+'</b> · '+j.sent_count+' delivered · '+
+                  opened+' of '+j.rows.length+' opened';
+    j.rows.forEach(function(r){
+      var el=root.querySelector('.emstat[data-estat="'+r.emp_id+'"]'); if(!el) return;
+      if(!r.ok){ el.className="emstat bad"; el.textContent="✗ Didn’t send"+(r.err?" ("+r.err+")":""); }
+      else if(r.opened_at){ el.className="emstat ok"; el.textContent="✓ Opened "+whenStr(r.opened_at); }
+      else { el.className="emstat wait"; el.textContent="Sent "+whenStr(r.sent_at)+" · not opened yet"; }
+    });
   }
 
   var covtip=document.createElement("div"); covtip.id="covtip"; document.body.appendChild(covtip);
