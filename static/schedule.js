@@ -60,7 +60,8 @@
 
     var html='<div class="topacts">'+
       '<button class="btn" id="copywk">⧉ Copy last week</button>'+
-      '<button class="btn" id="emailwk">✉ Email week to staff</button></div>';
+      '<button class="btn" id="emailwk">✉ Email week to staff</button></div>'+
+      '<div id="sendstatus"></div>';
 
     days.forEach(function(day){
       var dd=parseD(day), wknd=(dd.getDay()===5||dd.getDay()===6), oClose=wknd?closeWe:closeWk;
@@ -142,6 +143,7 @@
     root.innerHTML=html;
 
     $("#copywk").onclick=copyWeek; $("#emailwk").onclick=emailWeek;
+    loadSends();
     Array.prototype.forEach.call(root.querySelectorAll(".embtn"),function(el){
       el.onclick=function(ev){ev.stopPropagation();emailOne(+el.getAttribute("data-eid"),el.getAttribute("data-nm"));};});
     Array.prototype.forEach.call(root.querySelectorAll(".shift"),function(el){
@@ -202,6 +204,7 @@
     var j=await r.json().catch(function(){return{};});
     if(r.ok&&j.ok){ toast(j.sent?("Emailed "+name):(name+" has no email on file")); }
     else toast(j.error||"Couldn't send");
+    loadSends();
   }
   async function emailWeek(){
     if(!confirm("Email each person their shifts + hours for this week? (Only people with an email on file.)"))return;
@@ -210,6 +213,35 @@
     var j=await r.json().catch(function(){return{};});
     if(r.ok&&j.ok){ toast("Emailed "+j.sent+(j.skipped&&j.skipped.length?(" · "+j.skipped.length+" had no email"):"")); }
     else toast(j.error||"Couldn't send");
+    loadSends();
+  }
+  function whenStr(ts){
+    if(!ts) return "";
+    var d=new Date(ts*1000), now=Date.now()/1000, diff=now-ts;
+    if(diff<60) return "just now";
+    if(diff<3600) return Math.floor(diff/60)+"m ago";
+    if(diff<86400) return Math.floor(diff/3600)+"h ago";
+    var days=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+    return days[d.getDay()]+" "+(d.getMonth()+1)+"/"+d.getDate()+" "+
+           d.toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
+  }
+  async function loadSends(){
+    var box=$("#sendstatus"); if(!box) return;
+    var j; try{ j=await (await fetch("/api/sched/sends?week="+encodeURIComponent(WEEK),{credentials:"same-origin"})).json(); }
+    catch(e){ return; }
+    if(!j||!j.rows||!j.rows.length){ box.innerHTML='<div class="sbanner none">Not sent for this week yet.</div>'; return; }
+    var opened=j.rows.filter(function(r){return r.opened_at;}).length;
+    var head='<div class="sbanner"><b>Sent '+whenStr(j.last_sent)+'</b> · '+j.sent_count+' delivered · '+
+             opened+'/'+j.rows.length+' opened</div>';
+    var rows=j.rows.map(function(r){
+      var st, cls;
+      if(!r.ok){ st="✗ send failed"; cls="bad"; }
+      else if(r.opened_at){ st="✓ opened "+whenStr(r.opened_at); cls="ok"; }
+      else { st="• not opened yet"; cls="wait"; }
+      return '<div class="srow '+cls+'"><span class="sn">'+esc(r.name)+'</span>'+
+             '<span class="ss">'+st+'</span></div>';
+    }).join("");
+    box.innerHTML=head+'<div class="slist">'+rows+'</div>';
   }
 
   var covtip=document.createElement("div"); covtip.id="covtip"; document.body.appendChild(covtip);

@@ -304,6 +304,19 @@ def init_db():
         at INTEGER DEFAULT 0,
         processed INTEGER DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS sched_sends(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        week TEXT NOT NULL,            -- week key the schedule covers
+        emp_id INTEGER NOT NULL,
+        email TEXT DEFAULT '',
+        token TEXT DEFAULT '',         -- open-tracking pixel token (unique)
+        sent_at INTEGER DEFAULT 0,     -- when this send happened (epoch)
+        ok INTEGER DEFAULT 0,          -- 1 = handed to mail server successfully
+        err TEXT DEFAULT '',
+        opened_at INTEGER DEFAULT 0,   -- first time the email was opened (epoch)
+        last_open INTEGER DEFAULT 0,   -- most recent open
+        opens INTEGER DEFAULT 0        -- total open pings
+    );
     CREATE TABLE IF NOT EXISTS watcher_status(
         id INTEGER PRIMARY KEY CHECK(id=1),
         payload TEXT DEFAULT '{}',     -- latest health JSON the laptop posts
@@ -626,7 +639,7 @@ def _public_gate():
     if valid_owner_cookie(con):
         return
     p = request.path
-    if (p == "/owner/login" or p.startswith("/static/")
+    if (p == "/owner/login" or p.startswith("/static/") or p.startswith("/t/o/")
             or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest", "/api/widget/summary", "/api/widget/say", "/api/report/render", "/api/report/schedule", "/api/admin/db", "/api/watcher/status", "/api/watcher/commands", "/api/watcher/gusto")):
         # These carry their own token password (checked in the route), so the
         # live-sales watcher can post over the public URL without a cookie.
@@ -3104,6 +3117,23 @@ def api_sched_copyday():
     audit(con, "admin", "sched_copyday", f"{prev}->{day} {n}"); con.commit()
     return jsonify({"ok": True, "copied": n})
 
+def _public_base(con):
+    """Absolute https base the shop is reachable at from the outside — needed so an
+    emailed open-tracking pixel can phone home. Auto-captured whenever the owner
+    loads the app over the Tailscale Funnel; falls back to the known funnel URL."""
+    base = get_setting(con, "public_url", "").strip()
+    if base:
+        return base.rstrip("/")
+    try:
+        host = request.host or ""
+        if host.endswith("ts.net"):
+            auto = request.host_url.rstrip("/")
+            set_setting(con, "public_url", auto); con.commit()
+            return auto
+    except Exception:
+        pass
+    return "https://localhost-0.tailef128a.ts.net"
+
 @app.route("/api/sched/email", methods=["POST"])
 def api_sched_email():
     """Email each employee (with an address) their shifts + total hours for the week."""
@@ -3149,12 +3179,65 @@ def api_sched_email():
                  f'<td style="padding:8px 10px;text-align:right;font-weight:bold">{total:.1f}h</td></tr></tfoot></table>'
                  f'<p style="font:12px Arial;color:#888;margin-top:12px">Times may change — check with a manager if anything looks off.</p>')
         text = f"Your schedule for {rng}:\n" + "\n".join(tl) + f"\nTotal: {total:.1f}h"
+        # Open-tracking pixel: a 1x1 image the recipient's mail app loads when the
+        # email is viewed, which pings /t/o/<token> so we can show "Opened".
+        token = secrets.token_urlsafe(16)
+        pixel = (f'<img src="{_public_base(con)}/t/o/{token}" width="1" height="1" '
+                 f'alt="" style="display:block;width:1px;height:1px;border:0;opacity:0">')
+        # One send row per employee per send, so the week shows sent + opened status.
+        con.execute("DELETE FROM sched_sends WHERE week=? AND emp_id=?", (wk, eid))
         try:
-            _send(con, to, f"Your schedule — {rng}", inner, text, tag="schedule"); sent += 1
-        except Exception:
+            _send(con, to, f"Your schedule — {rng}", inner + pixel, text, tag="schedule")
+            sent += 1
+            con.execute("INSERT INTO sched_sends(week,emp_id,email,token,sent_at,ok) VALUES(?,?,?,?,?,1)",
+                        (wk, eid, to, token, int(time.time())))
+        except Exception as ex:
             skipped.append(e["name"] + " (send failed)")
+            con.execute("INSERT INTO sched_sends(week,emp_id,email,token,sent_at,ok,err) VALUES(?,?,?,?,?,0,?)",
+                        (wk, eid, to, token, int(time.time()), str(ex)[:160]))
     audit(con, "admin", "sched_email", f"{wk} sent {sent}"); con.commit()
     return jsonify({"ok": True, "sent": sent, "skipped": skipped})
+
+@app.route("/t/o/<token>")
+def sched_open_pixel(token):
+    """Open-tracking beacon hit by the recipient's mail client. Records the open and
+    returns a 1x1 transparent GIF. Public (no auth) and must never error-page."""
+    try:
+        con = db()
+        now = int(time.time())
+        con.execute("""UPDATE sched_sends
+                       SET opened_at = CASE WHEN opened_at=0 THEN ? ELSE opened_at END,
+                           last_open = ?, opens = opens + 1
+                       WHERE token = ?""", (now, now, token))
+        con.commit()
+    except Exception:
+        pass
+    gif = (b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00!"
+           b"\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
+    resp = make_response(gif)
+    resp.headers["Content-Type"] = "image/gif"
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
+
+@app.route("/api/sched/sends")
+def api_sched_sends():
+    """Owner view: for a week, who got the schedule, when, and whether they opened it."""
+    require_owner()
+    con = db()
+    wk = str(request.args.get("week", "")).strip() or this_week_key()
+    emps = {e["id"]: e["name"] for e in con.execute("SELECT id,name FROM employees").fetchall()}
+    rows = []
+    last_sent = 0; ok_count = 0
+    for r in con.execute("SELECT * FROM sched_sends WHERE week=? ORDER BY sent_at DESC", (wk,)).fetchall():
+        last_sent = max(last_sent, r["sent_at"] or 0)
+        if r["ok"]:
+            ok_count += 1
+        rows.append({"emp_id": r["emp_id"], "name": emps.get(r["emp_id"], "Employee"),
+                     "email": r["email"], "sent_at": r["sent_at"], "ok": bool(r["ok"]),
+                     "err": r["err"], "opened_at": r["opened_at"], "opens": r["opens"],
+                     "last_open": r["last_open"]})
+    return jsonify({"week": wk, "last_sent": last_sent, "sent_count": ok_count, "rows": rows})
 
 @app.route("/api/inv/unlock", methods=["POST"])
 def inv_unlock():
