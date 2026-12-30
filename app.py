@@ -618,6 +618,29 @@ def require_owner():
     if not valid_owner_cookie(db()):
         abort(401)
 
+KIOSK_COOKIE = "tc_kiosk"
+
+def _kiosk_key(con):
+    """A per-shop secret that marks a tablet as a trusted clock. Generated once."""
+    k = get_setting(con, "kiosk_key", "")
+    if not k:
+        k = secrets.token_urlsafe(24)
+        set_setting(con, "kiosk_key", k); con.commit()
+    return k
+
+def valid_kiosk(con):
+    """True if THIS device was set up as a trusted kiosk (carries the kiosk cookie).
+    Lets the clock-in screen work over the public funnel URL WITHOUT opening punching
+    to the whole internet — only devices the owner personally set up can punch."""
+    c = request.cookies.get(KIOSK_COOKIE, "")
+    return bool(c) and c == get_setting(con, "kiosk_key", "")
+
+# The only paths a trusted kiosk device may reach over the public URL (clock + inventory).
+_KIOSK_PATHS = {"/kiosk", "/api/state", "/api/punch", "/api/punch/sync",
+                "/inventory", "/api/inv/unlock", "/api/inv/submit", "/api/whoami", "/sw.js"}
+def _is_kiosk_path(p):
+    return p in _KIOSK_PATHS or p.startswith("/data/photos/")
+
 def is_public_host():
     """True when the request arrived over a public URL (e.g. a Tailscale Funnel"""
     host = (request.host or "").split(":")[0].strip().lower()
@@ -644,13 +667,16 @@ def _public_gate():
     """On the shop LAN / localhost everything behaves as before (open kiosk)."""
     if not is_public_host():
         return
-    if request.path == "/":
-        return redirect("/owner")
     con = db()
+    # A trusted kiosk device may use the clock over the public URL.
+    if valid_kiosk(con) and _is_kiosk_path(request.path):
+        return
+    if request.path == "/":
+        return redirect("/kiosk" if valid_kiosk(con) else "/owner")
     if valid_owner_cookie(con):
         return
     p = request.path
-    if (p == "/owner/login" or p.startswith("/static/") or p.startswith("/t/o/")
+    if (p == "/owner/login" or p == "/sw.js" or p.startswith("/static/") or p.startswith("/t/o/")
             or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest", "/api/widget/summary", "/api/widget/say", "/api/report/render", "/api/report/schedule", "/api/admin/db", "/api/watcher/status", "/api/watcher/commands", "/api/watcher/gusto")):
         # These carry their own token password (checked in the route), so the
         # live-sales watcher can post over the public URL without a cookie.
@@ -660,7 +686,17 @@ def _public_gate():
     return redirect("/owner/login")
 
 def _kiosk_response():
+    con = db()
     resp = make_response(render_template("kiosk.html"))
+    # Owner setting up THIS device as a trusted kiosk (so the clock works over the
+    # public funnel URL). Requires an owner login; then the device is a pure clock.
+    if request.args.get("setup") == "1" and valid_owner_cookie(con):
+        resp.set_cookie(KIOSK_COOKIE, _kiosk_key(con), max_age=10 * 365 * 24 * 3600,
+                        httponly=True, samesite="Lax", secure=is_public_host(), path="/")
+        resp.set_cookie(OWNER_COOKIE, "", max_age=0, path="/")
+        resp.set_cookie(MGR_COOKIE, "", max_age=0, path="/")
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
     if not is_public_host():
         resp.set_cookie(OWNER_COOKIE, "", max_age=0, path="/")
         resp.set_cookie(MGR_COOKIE, "", max_age=0, path="/")
