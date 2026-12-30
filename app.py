@@ -804,6 +804,39 @@ def _pb64u_dec(s):
     import base64
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
+def _have_crypto():
+    try:
+        import cryptography  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+def _encrypt_push(payload, p256dh_b64, auth_b64):
+    """Encrypt a web-push body with aes128gcm (RFC 8291/8188). iPhone/Safari only
+    delivers pushes that carry a real encrypted payload — an empty 'tickle' push is
+    accepted by Apple but silently never shown. Returns the encrypted bytes; the
+    ephemeral server key is embedded in the body so no extra header is needed."""
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    ua_pub_b = _pb64u_dec(p256dh_b64)
+    auth = _pb64u_dec(auth_b64)
+    sk = ec.generate_private_key(ec.SECP256R1())
+    as_pub_b = sk.public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    ua_pub = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), ua_pub_b)
+    shared = sk.exchange(ec.ECDH(), ua_pub)
+    key_info = b"WebPush: info\x00" + ua_pub_b + as_pub_b
+    ikm = HKDF(algorithm=hashes.SHA256(), length=32, salt=auth, info=key_info).derive(shared)
+    salt = os.urandom(16)
+    cek = HKDF(algorithm=hashes.SHA256(), length=16, salt=salt,
+               info=b"Content-Encoding: aes128gcm\x00").derive(ikm)
+    nonce = HKDF(algorithm=hashes.SHA256(), length=12, salt=salt,
+                 info=b"Content-Encoding: nonce\x00").derive(ikm)
+    ct = AESGCM(cek).encrypt(nonce, payload + b"\x02", None)
+    return salt + (4096).to_bytes(4, "big") + bytes([len(as_pub_b)]) + as_pub_b + ct
+
 def ensure_vapid(con):
     """Create the VAPID keypair once and store it. Returns (priv_b64, pub_b64)"""
     priv = get_setting(con, "vapid_priv", "")
@@ -838,7 +871,10 @@ def _vapid_header(priv_b64, pub_b64, endpoint, sub):
     return f"vapid t={jwt},k={pub_b64}"
 
 def send_push(con, title, body):
-    """Fire a no-payload push to every subscribed device. Records the message so"""
+    """Fire a push to every subscribed device. Sends a real aes128gcm-encrypted
+    payload (title/body) whenever the device has keys and the crypto lib is present,
+    because iPhone/Safari only shows pushes that carry a payload. Falls back to the
+    old empty 'tickle' (the service worker then fetches the text) when it can't."""
     if get_setting(con, "push_on_punch", "1") != "1":
         return 0
     priv, pub = ensure_vapid(con)
@@ -847,27 +883,42 @@ def send_push(con, title, body):
     subs = con.execute("SELECT * FROM push_subs").fetchall()
     if not subs:
         return 0
-    con.execute("INSERT INTO push_log(ts,title,body) VALUES(?,?,?)",
-                (int(time.time()), title, body))
+    ts_now = int(time.time())
+    con.execute("INSERT INTO push_log(ts,title,body) VALUES(?,?,?)", (ts_now, title, body))
     con.execute("DELETE FROM push_log WHERE id NOT IN (SELECT id FROM push_log ORDER BY id DESC LIMIT 50)")
     con.commit()
     sub = get_setting(con, "vapid_sub", "") or get_setting(con, "report_email", "") or "owner@shahshalal.local"
     if not sub.startswith("mailto:"):
         sub = "mailto:" + sub
     import urllib.request, urllib.error
+    have_crypto = _have_crypto()
+    payload_json = json.dumps({"title": title, "body": body, "ts": ts_now}).encode()
     sent = 0
     for s in subs:
         delivered = False
+        # Encrypt a real payload when we can — this is what iPhone needs.
+        enc_body, enc = b"", False
+        if have_crypto and s["p256dh"] and s["auth"]:
+            try:
+                enc_body = _encrypt_push(payload_json, s["p256dh"], s["auth"])
+                enc = True
+            except Exception:
+                enc_body, enc = b"", False
         for attempt in range(3):
             try:
-                # TTL 24h: if the phone is locked/offline, the push service holds
-                # the message and delivers it when the phone reconnects, instead of
-                # dropping it after 2 minutes. Rebuilt each attempt so the VAPID JWT
-                # is always fresh.
-                req = urllib.request.Request(
-                    s["endpoint"], data=b"", method="POST",
-                    headers={"Authorization": _vapid_header(priv, pub, s["endpoint"], sub),
-                             "TTL": "86400", "Urgency": "high", "Content-Length": "0"})
+                # TTL 24h: if the phone is locked/offline, the push service holds the
+                # message and delivers it when the phone reconnects. VAPID JWT rebuilt
+                # each attempt so it's always fresh.
+                headers = {"Authorization": _vapid_header(priv, pub, s["endpoint"], sub),
+                           "TTL": "86400", "Urgency": "high"}
+                if enc:
+                    headers["Content-Encoding"] = "aes128gcm"
+                    headers["Content-Type"] = "application/octet-stream"
+                    data = enc_body
+                else:
+                    headers["Content-Length"] = "0"
+                    data = b""
+                req = urllib.request.Request(s["endpoint"], data=data, method="POST", headers=headers)
                 urllib.request.urlopen(req, timeout=10)
                 delivered = True
                 break
@@ -936,11 +987,15 @@ self.addEventListener('fetch', function(event){
 });
 self.addEventListener('push', function(event){
   // iOS drops the subscription if a push event ever finishes without showing a
-  // notification, so we ALWAYS show one. We try to fetch the real text, but race
-  // it against a short timeout and fall back to generic text so a slow or failed
-  // fetch can never swallow the alert.
+  // notification, so we ALWAYS show one. The push now carries an encrypted payload
+  // (title/body) which iPhone needs — read it directly. If there's no payload (old
+  // 'tickle' fallback on other browsers) we fetch the latest text, racing a short
+  // timeout so a slow/failed fetch can never swallow the alert.
   function timeout(ms){ return new Promise(function(res){ setTimeout(function(){ res(null); }, ms); }); }
-  var getText = Promise.race([
+  var inline = null;
+  try { inline = event.data ? event.data.json() : null; }
+  catch(e){ try { inline = {body: event.data.text()}; } catch(_e){ inline = null; } }
+  var getText = inline ? Promise.resolve(inline) : Promise.race([
     fetch('/api/push/latest', {credentials:'same-origin', cache:'no-store'})
       .then(function(r){ return r.ok ? r.json() : null; })
       .catch(function(){ return null; }),
@@ -1195,9 +1250,13 @@ def api_report_schedule():
 def api_push_test():
     require_owner()
     con = db()
+    rows = con.execute("SELECT p256dh,auth FROM push_subs").fetchall()
+    devices = len(rows)
+    with_keys = sum(1 for r in rows if r["p256dh"] and r["auth"])
     sent = send_push(con, "Test notification",
                      "Push is working — you'll get these the moment someone clocks in or out.")
-    return jsonify({"ok": True, "sent": sent})
+    return jsonify({"ok": True, "sent": sent, "devices": devices,
+                    "with_keys": with_keys, "encrypted": _have_crypto() and with_keys > 0})
 
 SALES_SOURCES = {"pos": "POS", "doordash": "DoorDash", "ubereats": "Uber Eats", "grubhub": "Grubhub"}
 
