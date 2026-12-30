@@ -692,6 +692,12 @@ def _public_gate():
 
 def _kiosk_response():
     con = db()
+    # Un-kiosk this device (e.g. a phone that got set up as a clock by mistake):
+    # clears the kiosk cookie and sends it to the owner side.
+    if request.args.get("exit") == "1":
+        resp = redirect("/owner")
+        resp.set_cookie(KIOSK_COOKIE, "", max_age=0, path="/")
+        return resp
     resp = make_response(render_template("kiosk.html"))
     # Owner setting up THIS device as a trusted kiosk (so the clock works over the
     # public funnel URL). Requires an owner login; then the device is a pure clock.

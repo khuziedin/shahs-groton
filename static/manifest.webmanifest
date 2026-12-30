@@ -2,7 +2,7 @@
   "name": "Shah's Time Clock",
   "short_name": "Time Clock",
   "description": "Shah's Halal Groton \u2014 employee time clock",
-  "start_url": "/kiosk",
+  "start_url": "/",
   "scope": "/",
   "display": "fullscreen",
   "display_override": [
