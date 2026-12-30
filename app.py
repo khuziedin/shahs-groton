@@ -52,6 +52,20 @@ def lan_ip():
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
 
+@app.errorhandler(Exception)
+def _handle_unexpected(e):
+    """Safety net: an intended 400/401/404/etc. passes through unchanged, but any
+    UNEXPECTED crash is logged to the server window and returned as clean JSON for
+    API calls — so a bug never shows the user a bare 'network error' again."""
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return e
+    import traceback
+    traceback.print_exc()
+    if request.path.startswith("/api/") or request.path.startswith("/t/"):
+        return jsonify({"ok": False, "error": "Server error — please try again."}), 500
+    return "Server error — please try again.", 500
+
 @app.context_processor
 def _inject_ver():
     """Cache-buster for static JS/CSS: the newest static-file mtime. A deploy
@@ -2491,7 +2505,7 @@ def admin_payroll_xlsx():
     try:
         data = generate_payroll_xlsx(con, wk)
     except ImportError:
-        return jsonify({"ok": False, "error": "Spreadsheet library not installed. In Termux run: pip install openpyxl"}), 500
+        return jsonify({"ok": False, "error": "Spreadsheet library not installed. Run: pip install openpyxl"}), 500
     audit(con, "admin", "payroll_export", wk); con.commit()
     return app.response_class(data,
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
