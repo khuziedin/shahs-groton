@@ -3,6 +3,11 @@
 
 import os, sys, subprocess, sqlite3, json, time, threading, csv, io, smtplib, ssl, shutil, secrets, hashlib, hmac, ipaddress, re
 import urllib.request, urllib.error, urllib.parse
+
+# Windows uses %#d where Linux/Android use %-d (strip leading zero). Translate
+# so every strftime works on the laptop (Windows) exactly as it did on the tablet.
+def _win(fmt):
+    return fmt.replace("%-", "%#") if os.name == "nt" else fmt
 try:
     import creds as _creds
 except Exception:
@@ -867,7 +872,7 @@ def notify_punch_async(name, action, ts):
         try:
             c = sqlite3.connect(DB); c.row_factory = sqlite3.Row
             verb = "clocked in" if action == "in" else "clocked out"
-            when = datetime.fromtimestamp(ts, TZ()).strftime("%-I:%M %p")
+            when = datetime.fromtimestamp(ts, TZ()).strftime(_win("%-I:%M %p"))
             send_push(c, f"{name} {verb}", f"{when} · Shah's Halal Groton")
             c.close()
         except Exception:
@@ -2970,7 +2975,7 @@ def inv_order_text(con, computed, counted_by, comment, ncount):
     byv = {}
     for r in computed:
         byv.setdefault(r["vendor"], []).append(r)
-    datestr = datetime.now(TZ()).strftime("%a %b %-d, %Y")
+    datestr = datetime.now(TZ()).strftime(_win("%a %b %-d, %Y"))
     parts = ["INVENTORY ORDER - " + datestr + (" - counted by " + counted_by if counted_by else "")]
     for v in ("shahs", "rd", "pfg", "other"):
         items = byv.get(v)
@@ -3190,7 +3195,7 @@ def api_sched_email():
     wk = str(d.get("week", "")).strip() or this_week_key()
     days = _week_days(wk)
     d0 = date(*[int(x) for x in days[0].split("-")]); d6 = date(*[int(x) for x in days[6].split("-")])
-    rng = f"{d0.strftime('%b %-d')} – {d6.strftime('%b %-d, %Y')}"
+    rng = f"{d0.strftime(_win('%b %-d'))} – {d6.strftime(_win('%b %-d, %Y'))}"
     emp_filter = d.get("emp_id")
     emps = {e["id"]: dict(e) for e in con.execute("SELECT id,name,email FROM employees").fetchall()}
     by_emp = {}
@@ -3209,7 +3214,7 @@ def api_sched_email():
             skipped.append(e["name"]); continue
         rows_html = ""; total = 0.0; tl = []
         for s in slist:
-            dd = date(*[int(x) for x in s["day"].split("-")]); dn = dd.strftime("%a %b %-d")
+            dd = date(*[int(x) for x in s["day"].split("-")]); dn = dd.strftime(_win("%a %b %-d"))
             st = _min_to_hhmm12(s["start_min"]); en = _min_to_hhmm12(s["end_min"])
             hrs = (s["end_min"] - s["start_min"]) / 60.0; total += hrs
             rows_html += (f'<tr><td style="padding:7px 10px;border-bottom:1px solid #eee">{dn}</td>'
@@ -3333,7 +3338,7 @@ def inv_submit():
     emailed, emsg = False, ""
     to = get_setting(con, "inv_order_to") or get_setting(con, "report_email") or get_setting(con, "smtp_user")
     if to and computed:
-        subject = "Inventory order - " + datetime.now(TZ()).strftime("%a %b %-d")
+        subject = "Inventory order - " + datetime.now(TZ()).strftime(_win("%a %b %-d"))
         emailed, emsg = _send(con, to, subject, inv_order_html(con, computed, counted_by, comment, ncount),
                               text, "inventory")
     return jsonify({"ok": True, "count_id": cid, "vendor_totals": vtot, "est": est,
@@ -3402,7 +3407,7 @@ TDR = 'style="padding:8px 10px;border-bottom:1px solid #eee;font:14px Arial;text
 
 def week_range_label(wk):
     s, e = week_bounds(wk)
-    return f'{local_dt(s).strftime("%b %-d")} – {local_dt(e-1).strftime("%b %-d, %Y")}'
+    return f'{local_dt(s).strftime(_win("%b %-d"))} – {local_dt(e-1).strftime(_win("%b %-d, %Y"))}'
 
 def email_wrap(con, subtitle, inner):
     """Full HTML email with the logo header."""
@@ -3792,14 +3797,14 @@ def compute_day(con, d, rounded=False):
 
 def send_daily_email(con, day, test=False):
     rows, total = compute_day(con, day, rounded=True)
-    label = day.strftime("%A, %b %-d")
+    label = day.strftime(_win("%A, %b %-d"))
     if rows:
         t = ['<table style="border-collapse:collapse;width:100%">',
              f'<tr><th {TH}>Employee</th><th {THR}>In</th><th {THR}>Out</th><th {THR}>Hours</th></tr>']
         for r in rows:
             out = ('<span style="color:#1f9d57">still in</span>' if r["open_now"]
-                   else local_dt(r["last"]).strftime("%-I:%M %p"))
-            t.append(f'<tr><td {TD}>{r["name"]}</td><td {TDR}>{local_dt(r["first"]).strftime("%-I:%M %p")}</td>'
+                   else local_dt(r["last"]).strftime(_win("%-I:%M %p")))
+            t.append(f'<tr><td {TD}>{r["name"]}</td><td {TDR}>{local_dt(r["first"]).strftime(_win("%-I:%M %p"))}</td>'
                      f'<td {TDR}>{out}</td><td {TDR}><b>{r["hrs"]:.2f}</b></td></tr>')
         t.append(f'<tr><td style="padding:10px;font:bold 14px Arial;border-top:2px solid #333">TOTAL</td>'
                  f'<td></td><td></td><td {TDR}><b>{total:.2f}</b></td></tr></table>')
@@ -3871,7 +3876,7 @@ def send_daily_sales_email(con, day, test=False):
     """Professional daily sales report for one day (date object), sent from the tablet."""
     dk = day.isoformat()
     rows, tot = _sales_day_rows(con, dk)
-    label = day.strftime("%A, %B %-d, %Y")
+    label = day.strftime(_win("%A, %B %-d, %Y"))
     any_data = any(r["has"] for r in rows)
 
     net = tot["net"]; gross = tot["gross"]; orders = tot["orders"]
@@ -3963,7 +3968,7 @@ def send_daily_sales_email(con, day, test=False):
     p = _pct(net, lw["net"])
     if p is not None:
         arrow = f' ({"+" if p >= 0 else ""}{p:.0f}% vs last wk)'
-    subject = f'{"[TEST] " if test else ""}Sales {day.strftime("%a %b %-d")} — ${net:,.0f} net{arrow}'
+    subject = f'{"[TEST] " if test else ""}Sales {day.strftime(_win("%a %b %-d"))} — ${net:,.0f} net{arrow}'
     # 14-day trend sparkline (email-safe CSS bars)
     trend = _sales_trend_bars(con, day, 14)
     if any_data:
@@ -3989,7 +3994,7 @@ def _sales_trend_bars(con, day, n=14):
         h = max(3, int(round(v / mx * 58))) if v else 3
         is_today = (d == day)
         col = "#d98e2b" if is_today else "#e7d2ad"
-        lbl = d.strftime("%-d")
+        lbl = d.strftime(_win("%-d"))
         dim = "#14110e" if is_today else "#b9ad99"
         cells.append(
             f'<td style="vertical-align:bottom;padding:0 2px;text-align:center">'
@@ -4022,7 +4027,7 @@ def send_weekly_sales_email(con, monday, test=False):
     COLORS = {"pos": "#d98e2b", "doordash": "#e24536", "ubereats": "#2fa968", "grubhub": "#e8622a"}
     cur = _weekly_sales_data(con, monday)
     prev = _weekly_sales_data(con, monday - timedelta(days=7))
-    rng = f'{monday.strftime("%b %-d")} – {(monday + timedelta(days=6)).strftime("%b %-d, %Y")}'
+    rng = f'{monday.strftime(_win("%b %-d"))} – {(monday + timedelta(days=6)).strftime(_win("%b %-d, %Y"))}'
     net = cur["net"]; gross = cur["gross"]; orders = cur["orders"]
     aov = (gross / orders) if orders else 0.0
     active = [d for d in cur["days"] if d["net"] > 0]
@@ -4066,7 +4071,7 @@ def send_weekly_sales_email(con, monday, test=False):
         w = max(1, int(round(d["net"] / mxd * 100)))
         star = ' &#9733;' if (d["net"] == best["net"] and d["net"] > 0) else ''
         drows.append(
-            f'<tr><td style="padding:5px 8px;font:13px Arial;color:#333;white-space:nowrap">{d["date"].strftime("%a %-d")}{star}</td>'
+            f'<tr><td style="padding:5px 8px;font:13px Arial;color:#333;white-space:nowrap">{d["date"].strftime(_win("%a %-d"))}{star}</td>'
             f'<td style="padding:5px 8px;width:100%"><div style="background:#eee;border-radius:5px;height:16px">'
             f'<div style="background:#d98e2b;height:16px;border-radius:5px;width:{w}%"></div></div></td>'
             f'<td style="padding:5px 8px;font:13px Arial;color:#14110e;text-align:right;white-space:nowrap"><b>${d["net"]:,.0f}</b></td>'
@@ -4116,7 +4121,7 @@ def send_weekly_sales_email(con, monday, test=False):
             f'<td style="vertical-align:bottom;padding:0 6px;text-align:center">'
             f'<div style="height:62px;display:flex;align-items:flex-end;justify-content:center">'
             f'<div style="width:40px;height:{h}px;background:{col};border-radius:4px 4px 0 0"></div></div>'
-            f'<div style="font:11px Arial;color:{"#14110e" if is_cur else "#b9ad99"};margin-top:4px">{wkd.strftime("%b %-d")}</div>'
+            f'<div style="font:11px Arial;color:{"#14110e" if is_cur else "#b9ad99"};margin-top:4px">{wkd.strftime(_win("%b %-d"))}</div>'
             f'<div style="font:11px Arial;color:#8a8072">${v:,.0f}</div></td>')
     wk_bars = ('<div style="font:700 13px Arial;color:#333;margin:18px 0 6px;text-transform:uppercase;letter-spacing:.03em">4-week trend</div>'
                '<table style="border-collapse:collapse"><tr>' + "".join(wcells) + '</tr></table>')
@@ -4136,7 +4141,7 @@ def send_weekly_sales_email(con, monday, test=False):
            f'Net ${net:,.2f} | Gross ${gross:,.2f} | {orders} orders | ${aov:,.2f} avg | ${avg_day:,.0f}/day',
            (f'vs last week: ${prev["net"]:,.2f} ({"+" if (pch or 0)>=0 else ""}{pch:.0f}%)' if pch is not None else f'vs last week: ${prev["net"]:,.2f}'),
            "", "By day:"]
-    txt += [f'  {d["date"].strftime("%a %b %-d")}: ${d["net"]:,.2f} ({d["orders"]} ord)' for d in cur["days"]]
+    txt += [f'  {d["date"].strftime(_win("%a %b %-d"))}: ${d["net"]:,.2f} ({d["orders"]} ord)' for d in cur["days"]]
     txt += ["", "By channel:"]
     txt += [f'  {SALES_SOURCES[s]:<12} net ${cur["channels"][s]["net"]:>9,.2f}  {cur["channels"][s]["orders"]} ord'
             for s in SALES_SOURCES if cur["channels"][s]["net"] > 0]

@@ -8,7 +8,7 @@ echo.
 set "PY=python"
 where python >nul 2>nul || set "PY=py -3"
 echo   Installing dependencies (flask, waitress, tzdata)...
-%PY% -m pip install --quiet flask waitress tzdata
+%PY% -m pip install --quiet flask waitress tzdata openpyxl ecdsa
 if errorlevel 1 ( echo   pip install failed. & pause & exit /b 1 )
 echo.
 echo   Pulling the LIVE database from the tablet...
