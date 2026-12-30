@@ -56,13 +56,24 @@
         '<div style="flex:1"><div style="font-weight:700;font-size:15px">🔔 Clock-in alerts are on</div>' +
         '<div style="font-size:12.5px;color:#9a8f80;margin-top:2px">A push hits this phone the moment anyone clocks in or out.</div></div>' +
         '<button id="ptest" style="' + BTN + '">Test</button></div>' +
+        '<div id="pdiag" style="font-size:12px;color:#9a8f80;margin-top:8px;line-height:1.4"></div>' +
         '<div style="margin-top:10px"><a href="#" id="poff" style="font-size:12px;color:#8a8072">Turn off on this phone</a></div>');
       document.getElementById('ptest').onclick = function () {
         var b = this; b.textContent = '…';
+        var diag = document.getElementById('pdiag');
         fetch('/api/push/test', { method: 'POST', credentials: 'same-origin' })
           .then(function (r) { return r.json(); })
-          .then(function (d) { b.textContent = (d.sent > 0) ? 'Sent ✓' : 'No devices'; })
-          .catch(function () { b.textContent = 'Error'; })
+          .then(function (d) {
+            b.textContent = (d.sent > 0) ? 'Sent ✓' : 'No devices';
+            if (diag) {
+              diag.textContent =
+                'Delivered to ' + (d.sent || 0) + '/' + (d.devices || 0) + ' device(s) · ' +
+                'keys ' + ((d.with_keys > 0) ? '✓' : '✗') + ' · ' +
+                'encrypted ' + (d.encrypted ? '✓' : '✗') +
+                ((d.sent > 0) ? ' — now lock the phone and wait a few seconds.' : '');
+            }
+          })
+          .catch(function () { b.textContent = 'Error'; if (diag) diag.textContent = 'Could not reach the server.'; })
           .then(function () { setTimeout(function () { b.textContent = 'Test'; }, 2500); });
       };
       document.getElementById('poff').onclick = function (e) {
