@@ -18,11 +18,13 @@ rem 4) Make sure it's running right now.
 call "%~dp0server-guard.bat"
 echo.
 echo   ============================================================
-echo    Done. The server now:
-echo      - starts automatically when you log in
-echo      - is re-checked every 5 minutes and restarted if it stops
+echo    Done. The laptop now looks after itself:
+echo      - starts the server automatically when you log in
+echo      - re-checks every 5 minutes and restarts the server if it stops
+echo      - re-enables the Tailscale funnel if the remote link drops
 echo      - keeps the laptop from sleeping on AC power
 echo    You can close any extra server windows; one stays running minimized.
+echo    NOTE: keep the laptop logged in (don't sign out) so the guard runs.
 echo   ============================================================
 echo.
 echo   To turn OFF auto-start later:
