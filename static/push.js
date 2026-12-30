@@ -70,7 +70,8 @@
                 'Delivered to ' + (d.sent || 0) + '/' + (d.devices || 0) + ' device(s) · ' +
                 'keys ' + ((d.with_keys > 0) ? '✓' : '✗') + ' · ' +
                 'encrypted ' + (d.encrypted ? '✓' : '✗') +
-                ((d.sent > 0) ? ' — now lock the phone and wait a few seconds.' : '');
+                ((d.sent > 0) ? ' — now lock the phone and wait a few seconds.'
+                              : (d.error ? ('  ·  reason: ' + d.error) : ''));
             }
           })
           .catch(function () { b.textContent = 'Error'; if (diag) diag.textContent = 'Could not reach the server.'; })

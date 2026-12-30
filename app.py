@@ -870,11 +870,15 @@ def _vapid_header(priv_b64, pub_b64, endpoint, sub):
     jwt = header + "." + body + "." + _pb64u(sig)
     return f"vapid t={jwt},k={pub_b64}"
 
-def send_push(con, title, body):
+def send_push(con, title, body, errbuf=None):
     """Fire a push to every subscribed device. Sends a real aes128gcm-encrypted
     payload (title/body) whenever the device has keys and the crypto lib is present,
     because iPhone/Safari only shows pushes that carry a payload. Falls back to the
-    old empty 'tickle' (the service worker then fetches the text) when it can't."""
+    old empty 'tickle' (the service worker then fetches the text) when it can't.
+    errbuf (optional list) collects a short reason string for each device that failed."""
+    def _err(msg):
+        if errbuf is not None:
+            errbuf.append(str(msg)[:180])
     if get_setting(con, "push_on_punch", "1") != "1":
         return 0
     priv, pub = ensure_vapid(con)
@@ -902,8 +906,9 @@ def send_push(con, title, body):
             try:
                 enc_body = _encrypt_push(payload_json, s["p256dh"], s["auth"])
                 enc = True
-            except Exception:
+            except Exception as ex:
                 enc_body, enc = b"", False
+                _err("encrypt failed: " + repr(ex))
         for attempt in range(3):
             try:
                 # TTL 24h: if the phone is locked/offline, the push service holds the
@@ -923,13 +928,20 @@ def send_push(con, title, body):
                 delivered = True
                 break
             except urllib.error.HTTPError as e:
+                try:
+                    detail = e.read().decode("utf-8", "replace")[:160]
+                except Exception:
+                    detail = ""
+                _err(("enc " if enc else "plain ") + str(e.code) + " " +
+                     str(getattr(e, "reason", "")) + (" · " + detail if detail else ""))
                 if e.code in (404, 410):          # subscription gone — stop, prune
                     con.execute("DELETE FROM push_subs WHERE id=?", (s["id"],))
                     break
                 if e.code in (429, 500, 502, 503, 504):  # transient — back off & retry
                     time.sleep(0.6 * (attempt + 1)); continue
                 break
-            except Exception:
+            except Exception as ex:
+                _err("send error: " + repr(ex))
                 time.sleep(0.6 * (attempt + 1)); continue
         if delivered:
             con.execute("UPDATE push_subs SET last_ok=? WHERE id=?", (int(time.time()), s["id"]))
@@ -1253,10 +1265,13 @@ def api_push_test():
     rows = con.execute("SELECT p256dh,auth FROM push_subs").fetchall()
     devices = len(rows)
     with_keys = sum(1 for r in rows if r["p256dh"] and r["auth"])
+    errs = []
     sent = send_push(con, "Test notification",
-                     "Push is working — you'll get these the moment someone clocks in or out.")
+                     "Push is working — you'll get these the moment someone clocks in or out.",
+                     errbuf=errs)
     return jsonify({"ok": True, "sent": sent, "devices": devices,
-                    "with_keys": with_keys, "encrypted": _have_crypto() and with_keys > 0})
+                    "with_keys": with_keys, "encrypted": _have_crypto() and with_keys > 0,
+                    "error": (errs[0] if errs else "")})
 
 SALES_SOURCES = {"pos": "POS", "doordash": "DoorDash", "ubereats": "Uber Eats", "grubhub": "Grubhub"}
 
