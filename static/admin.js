@@ -321,8 +321,9 @@
     };
     cu.appendChild(ubtn);SEC.system.appendChild(cu);
     api("/api/admin/version").then(v=>{const vl=$("#verline");if(!vl)return;
-      if(v&&v.git){vl.textContent=v.commit+" · "+v.date;}else{vl.textContent="not a GitHub copy yet";
-        const btn=$("#ustatus");if(btn)btn.textContent="This install updates by zip for now. Set it up from GitHub to enable one-click updates.";}}).catch(()=>{});
+      if(v&&(v.commit)){vl.textContent=v.commit+(v.date?(" · "+v.date):"");}
+      else if(v&&v.zip){vl.textContent="latest install (no version tag yet)";}
+      else{vl.textContent="unknown";}}).catch(()=>{});
 
     const c1=card("Manager PIN","Protects this console. Staff never see it.");
     const np=inp("text","4–6 digits");np.inputMode="numeric";np.maxLength=6;

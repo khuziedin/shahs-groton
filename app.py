@@ -12,7 +12,7 @@ try:
     import creds as _creds
 except Exception:
     _creds = None
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta, date, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -2843,15 +2843,131 @@ def _git_info():
 @app.route("/api/admin/version")
 def admin_version():
     require_admin()
-    return jsonify(_git_info())
+    info = _git_info()
+    if not info.get("git"):
+        con = db()
+        sha = get_setting(con, "installed_commit", "")
+        if sha:
+            info = {"git": False, "zip": True, "commit": sha[:7],
+                    "date": get_setting(con, "installed_date", ""),
+                    "message": get_setting(con, "installed_msg", "")}
+        else:
+            info["zip"] = True  # one-click zip updates are available
+    return jsonify(info)
+
+GH_REPO = "khuziedin/shahs-groton"
+GH_ZIP = f"https://github.com/{GH_REPO}/archive/refs/heads/main.zip"
+GH_API_HEAD = f"https://api.github.com/repos/{GH_REPO}/commits/main"
+# Never overwritten by one-click update (local data / secrets / caches).
+_UPD_SKIP_DIRS = {"data", ".git", "__pycache__", ".github"}
+_UPD_SKIP_NAMES = {"config.json", "config.json.bak", "creds.py"}
+_UPD_SKIP_EXT = {".db", ".db-wal", ".db-shm", ".pyc", ".log"}
+
+def _gh_head():
+    """Latest commit on main from the GitHub API: (sha, short, date_str, message)."""
+    import urllib.request
+    req = urllib.request.Request(GH_API_HEAD, headers={"User-Agent": "shahs-updater",
+                                                       "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        j = json.loads(r.read().decode("utf-8"))
+    sha = j.get("sha", "")
+    msg = (j.get("commit", {}).get("message", "") or "").split("\n")[0][:120]
+    raw = j.get("commit", {}).get("committer", {}).get("date", "")  # 2026-12-31T07:30:00Z
+    date_str = raw
+    try:
+        dt = datetime.strptime(raw, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(TZ())
+        date_str = dt.strftime(_win("%b %-d, %Y %-I:%M %p"))
+    except Exception:
+        pass
+    return sha, sha[:7], date_str, msg
+
+def _zip_update(con):
+    """One-click update for a plain-folder (no-git) install: download the latest
+    GitHub zip, verify the new app.py compiles, copy only changed files over the
+    app folder (never touching data/config/db), record the version, and restart."""
+    import urllib.request, zipfile, tempfile, shutil
+    sha, short, date_str, msg = _gh_head()
+    if sha and get_setting(con, "installed_commit", "") == sha:
+        return {"ok": True, "updated": False, "msg": "You're already on the latest version."}
+    tmp = tempfile.mkdtemp(prefix="shahs_upd_")
+    try:
+        zpath = os.path.join(tmp, "src.zip")
+        urllib.request.urlretrieve(GH_ZIP, zpath)
+        with zipfile.ZipFile(zpath) as z:
+            z.extractall(tmp)
+        roots = [d for d in os.listdir(tmp)
+                 if os.path.isdir(os.path.join(tmp, d)) and d != "__MACOSX"]
+        src = os.path.join(tmp, roots[0]) if roots else ""
+        if not src or not os.path.isfile(os.path.join(src, "app.py")):
+            return {"ok": False, "error": "The downloaded update looked incomplete — nothing was changed."}
+        # Safety: the new app.py must compile before we touch the live copy.
+        chk = subprocess.run([sys.executable, "-m", "py_compile", os.path.join(src, "app.py")],
+                             capture_output=True, text=True)
+        if chk.returncode != 0:
+            return {"ok": False, "error": "Update was rejected — the new version failed a safety check, "
+                    "so your clock keeps running the current version."}
+        changed, skipped = [], []
+        for root, dirs, files in os.walk(src):
+            dirs[:] = [d for d in dirs if d not in _UPD_SKIP_DIRS]
+            for fn in files:
+                ext = os.path.splitext(fn)[1].lower()
+                if fn in _UPD_SKIP_NAMES or ext in _UPD_SKIP_EXT:
+                    continue
+                sp = os.path.join(root, fn)
+                rel = os.path.relpath(sp, src)
+                dp = os.path.join(BASE, rel)
+                try:
+                    new_b = open(sp, "rb").read()
+                    if os.path.isfile(dp) and open(dp, "rb").read() == new_b:
+                        continue
+                    os.makedirs(os.path.dirname(dp) or BASE, exist_ok=True)
+                    tmp_dp = dp + ".new"
+                    with open(tmp_dp, "wb") as f:
+                        f.write(new_b)
+                    os.replace(tmp_dp, dp)  # atomic
+                    changed.append(rel)
+                except Exception:
+                    skipped.append(rel)  # likely a script file in use; harmless
+        if not changed and not skipped:
+            if sha:
+                set_setting(con, "installed_commit", sha); con.commit()
+            return {"ok": True, "updated": False, "msg": "You're already on the latest version."}
+        # Pull any new dependencies before restarting, so the new code can import.
+        try:
+            subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "-r",
+                            os.path.join(BASE, "requirements.txt")], timeout=300)
+        except Exception:
+            pass
+        if sha:
+            set_setting(con, "installed_commit", sha)
+            set_setting(con, "installed_date", date_str)
+            set_setting(con, "installed_msg", msg)
+        audit(con, "admin", "update_zip", f"{short} · {len(changed)} files"); con.commit()
+        bat_skipped = [s for s in skipped if s.lower().endswith(".bat")]
+        note = ""
+        if bat_skipped:
+            note = " (Launcher scripts changed but were in use — run SERVER-ALWAYSON.bat once to pick those up.)"
+        def _restart():
+            time.sleep(1.3)
+            try:
+                os.execv(sys.executable, [sys.executable, os.path.join(BASE, "app.py")])
+            except Exception:
+                os._exit(0)  # RUN-SERVER loop relaunches with the new code
+        threading.Thread(target=_restart, daemon=True).start()
+        return {"ok": True, "updated": True, "commit": short,
+                "msg": f"Updated {len(changed)} file(s) to {short} — restarting now." + note}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 @app.route("/api/admin/update", methods=["POST"])
 def admin_update():
     require_admin()
     con = db()
     if not os.path.isdir(os.path.join(BASE, ".git")):
-        return jsonify({"ok": False, "error": "This install isn't set up for one-click updates. "
-                        "It runs from a plain folder, not a connected GitHub copy."})
+        try:
+            return jsonify(_zip_update(con))
+        except Exception as ex:
+            return jsonify({"ok": False, "error": f"Update failed: {str(ex)[:160]}"})
     try:
         old = _git(["rev-parse", "HEAD"]).stdout.strip()
         _git(["fetch", "origin", "main"], timeout=120)
@@ -4477,13 +4593,13 @@ def start_scheduler():
     t.start()
 
 def ensure_deps():
-    """Install optional libraries on first run if they're missing:"""
-    for mod, pkg in (("openpyxl", "openpyxl"), ("ecdsa", "ecdsa")):
+    """Install optional libraries on first run (or after an update) if missing."""
+    for mod, pkg in (("openpyxl", "openpyxl"), ("ecdsa", "ecdsa"), ("cryptography", "cryptography")):
         try:
             __import__(mod)
         except ImportError:
             try:
-                subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", pkg], timeout=180)
+                subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", pkg], timeout=300)
             except Exception:
                 pass
 
