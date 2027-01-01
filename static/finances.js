@@ -228,5 +228,5 @@
     root.innerHTML='<div class="loading">Loading…</div>'; load();
   });
   load();
-  setInterval(load,30000);
+  setInterval(function(){ if(!document.hidden) load(); },30000);  // pause polling while backgrounded
 })();

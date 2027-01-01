@@ -25,7 +25,9 @@ from flask import (Flask, request, jsonify, send_from_directory,
                    render_template, g, abort, redirect, make_response)
 
 BASE   = os.path.dirname(os.path.abspath(__file__))
-DATA   = os.path.join(BASE, "data")
+# DATA defaults to ./data but can be pointed elsewhere (used by the test suite so it
+# never touches the live database).
+DATA   = os.environ.get("SHAHS_DATA") or os.path.join(BASE, "data")
 DB     = os.path.join(DATA, "timeclock.db")
 BACKUP = os.path.join(DATA, "backups")
 PHOTOS = os.path.join(DATA, "photos")
@@ -86,6 +88,12 @@ def _revalidate_html(resp):
     try:
         if resp.mimetype == "text/html":
             resp.headers["Cache-Control"] = "no-cache"
+        # Self-heal: a kiosk authorized by its localStorage header but missing the
+        # cookie gets the cookie re-planted, so both credentials stay in sync.
+        k = getattr(g, "_kiosk_reissue_key", None)
+        if k:
+            resp.set_cookie(KIOSK_COOKIE, k, max_age=10 * 365 * 24 * 3600,
+                            httponly=True, samesite="Lax", secure=is_public_host(), path="/")
     except Exception:
         pass
     return resp
@@ -648,14 +656,27 @@ def _kiosk_key(con):
     return k
 
 def valid_kiosk(con):
-    """True if THIS device was set up as a trusted kiosk (carries the kiosk cookie).
-    Lets the clock-in screen work over the public funnel URL WITHOUT opening punching
-    to the whole internet — only devices the owner personally set up can punch."""
+    """True if THIS device was set up as a trusted kiosk. Two independent credentials
+    back each other so clocking never breaks if one is lost:
+      1) the httponly `tc_kiosk` cookie, and
+      2) an `X-Kiosk-Key` header the kiosk sends from its own localStorage copy.
+    If only the header matches (cookie was evicted), we re-plant the cookie on the way
+    out (self-healing). Only devices the owner personally set up can punch over the
+    public funnel URL — the key is never exposed to an un-set-up device."""
+    key = get_setting(con, "kiosk_key", "")
+    if not key:
+        return False
     c = request.cookies.get(KIOSK_COOKIE, "")
-    return bool(c) and c == get_setting(con, "kiosk_key", "")
+    if c and hmac.compare_digest(c, key):
+        return True
+    h = request.headers.get("X-Kiosk-Key", "")
+    if h and hmac.compare_digest(h, key):
+        g._kiosk_reissue_key = key   # re-plant the cookie in after_request
+        return True
+    return False
 
 # The only paths a trusted kiosk device may reach over the public URL (clock + inventory).
-_KIOSK_PATHS = {"/kiosk", "/api/state", "/api/punch", "/api/punch/sync",
+_KIOSK_PATHS = {"/kiosk", "/api/state", "/api/punch", "/api/punch/sync", "/api/kiosk/key",
                 "/inventory", "/api/inv/unlock", "/api/inv/submit", "/api/whoami", "/sw.js"}
 def _is_kiosk_path(p):
     return p in _KIOSK_PATHS or p.startswith("/data/photos/")
@@ -740,6 +761,16 @@ def kiosk_page2():
 def api_whoami():
     con = db()
     return jsonify({"owner": valid_owner_cookie(con), "staff": is_staff(con)})
+
+@app.route("/api/kiosk/key")
+def api_kiosk_key():
+    """A kiosk device that's already trusted (via cookie or header) can read the key
+    to refill its localStorage backup, so the two credentials keep healing each other.
+    Never returns the key to a device that isn't already a set-up kiosk."""
+    con = db()
+    if not valid_kiosk(con):
+        abort(401)
+    return jsonify({"key": get_setting(con, "kiosk_key", "")})
 
 @app.route("/admin")
 def admin_page():
@@ -2207,6 +2238,12 @@ def api_state():
         "photo_on_punch": get_setting(con, "photo_on_punch") == "1",
     })
 
+# Serializes the read-toggle-write of every punch across all waitress threads (and the
+# watcher, which posts over HTTP into this same process) so two near-simultaneous taps
+# can't both read "no open punch" and both clock in. Punches are ~1ms so contention is nil.
+PUNCH_LOCK = threading.Lock()
+PUNCH_DEBOUNCE_S = 8   # a second tap within this many seconds is a duplicate, not a toggle
+
 @app.route("/api/punch", methods=["POST"])
 def api_punch():
     data = request.get_json(force=True, silent=True) or {}
@@ -2216,23 +2253,32 @@ def api_punch():
     if not emp:
         return jsonify({"ok": False, "error": "PIN not recognized"}), 404
     now = int(time.time())
-    open_p = con.execute("SELECT * FROM punches WHERE emp_id=? AND clock_out IS NULL ORDER BY clock_in DESC",
-                         (emp["id"],)).fetchone()
     photo_name = None
     photo_b64 = data.get("photo")
     if photo_b64 and get_setting(con, "photo_on_punch") == "1":
         photo_name = save_photo(emp["id"], photo_b64)
-    if open_p:
-        con.execute("UPDATE punches SET clock_out=?, photo_out=? WHERE id=?", (now, photo_name, open_p["id"]))
-        audit(con, emp["name"], "clock_out", f"punch {open_p['id']}")
+    with PUNCH_LOCK:
+        # Debounce double-taps / immediate retries: don't toggle twice within a few seconds.
+        recent = con.execute("SELECT clock_in, clock_out FROM punches WHERE emp_id=? ORDER BY id DESC LIMIT 1",
+                             (emp["id"],)).fetchone()
+        if recent:
+            last_event = recent["clock_out"] if recent["clock_out"] is not None else recent["clock_in"]
+            if last_event and 0 <= (now - last_event) < PUNCH_DEBOUNCE_S:
+                action = "in" if recent["clock_out"] is None else "out"
+                return jsonify({"ok": True, "action": action, "name": emp["name"],
+                                "time": last_event, "dup": True})
+        open_p = con.execute("SELECT id FROM punches WHERE emp_id=? AND clock_out IS NULL ORDER BY clock_in DESC",
+                             (emp["id"],)).fetchone()
+        if open_p:
+            con.execute("UPDATE punches SET clock_out=?, photo_out=? WHERE id=?", (now, photo_name, open_p["id"]))
+            audit(con, emp["name"], "clock_out", f"punch {open_p['id']}")
+            action = "out"
+        else:
+            con.execute("""INSERT INTO punches(emp_id,clock_in,clock_out,source,note,photo,created_at)
+                           VALUES(?,?,?,?,?,?,?)""", (emp["id"], now, None, "kiosk", "", photo_name, now))
+            audit(con, emp["name"], "clock_in", "")
+            action = "in"
         con.commit()
-        action = "out"
-    else:
-        con.execute("""INSERT INTO punches(emp_id,clock_in,clock_out,source,note,photo,created_at)
-                       VALUES(?,?,?,?,?,?,?)""", (emp["id"], now, None, "kiosk", "", photo_name, now))
-        audit(con, emp["name"], "clock_in", "")
-        con.commit()
-        action = "in"
     notify_punch_async(emp["name"], action, now)
     return jsonify({"ok": True, "action": action, "name": emp["name"], "time": now})
 
@@ -2245,8 +2291,10 @@ def api_punch_sync():
     events = data.get("events") or []
     con = db()
     results = []
-    # oldest first so clock-in/out alternation replays correctly
-    for ev in sorted(events, key=lambda e: e.get("at", 0)):
+    # oldest first so clock-in/out alternation replays correctly; under the punch lock so
+    # a replay and a live punch for the same person can't both see "no open punch".
+    with PUNCH_LOCK:
+      for ev in sorted(events, key=lambda e: e.get("at", 0)):
         cid = str(ev.get("cid", "")).strip()
         pin = str(ev.get("pin", "")).strip()
         at = int(ev.get("at") or 0)

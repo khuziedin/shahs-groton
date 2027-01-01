@@ -208,11 +208,15 @@
     var lm1=new Date(day.getFullYear(),day.getMonth()-1,1,12);
     var lmSame=new Date(day.getFullYear(),day.getMonth()-1,day.getDate(),12);
     var lmEnd=new Date(day.getFullYear(),day.getMonth(),0,12); if(lmSame>lmEnd) lmSame=lmEnd;
-    var wtd=await fetchRange(iso(mon), dk);
-    var mtd=await fetchRange(iso(m1), dk);
-    var lmtd=await fetchRange(iso(lm1), iso(lmSame));
-    var hourly=await fetchHourly(dk);
-    await ensureHist();
+    // All five are independent — fetch them at once (one round-trip instead of five).
+    var _res=await Promise.all([
+      fetchRange(iso(mon), dk),
+      fetchRange(iso(m1), dk),
+      fetchRange(iso(lm1), iso(lmSame)),
+      fetchHourly(dk),
+      ensureHist()
+    ]);
+    var wtd=_res[0], mtd=_res[1], lmtd=_res[2], hourly=_res[3];
 
     var curDays=(wtd.cur&&wtd.cur.days)||[], prevDays=(wtd.prev&&wtd.prev.days)||[];
     var todayRow=curDays[curDays.length-1]||{net:0,gross:0,orders:0,channels:[]};
@@ -293,7 +297,8 @@
   async function renderWeek(){
     var mon=mondayOf(anchor), sun=addDays(mon,6);
     var fetchEnd=iso(sun)>TODAY?TODAY:iso(sun);
-    var data=await fetchRange(iso(mon), fetchEnd); await ensureHist();
+    var _wr=await Promise.all([fetchRange(iso(mon), fetchEnd), ensureHist()]);
+    var data=_wr[0];
     var days=(data.cur&&data.cur.days)||[], tot=(data.cur&&data.cur.total)||{net:0,orders:0,active_days:0};
     var ptot=(data.prev&&data.prev.total)||{net:0,orders:0}, prevDays=(data.prev&&data.prev.days)||[];
     var isThis=mondayOf(D(TODAY)).getTime()===mon.getTime();
@@ -333,11 +338,10 @@
     var m1=new Date(anchor.getFullYear(),anchor.getMonth(),1,12);
     var mEnd=new Date(anchor.getFullYear(),anchor.getMonth()+1,0,12);
     var fetchEnd=iso(mEnd)>TODAY?TODAY:iso(mEnd);
-    var data=await fetchRange(iso(m1), fetchEnd);
     var lm1=new Date(anchor.getFullYear(),anchor.getMonth()-1,1,12);
     var lmEnd=new Date(anchor.getFullYear(),anchor.getMonth(),0,12);
-    var lmData=await fetchRange(iso(lm1), iso(lmEnd));
-    await ensureHist();
+    var _mr=await Promise.all([fetchRange(iso(m1), fetchEnd), fetchRange(iso(lm1), iso(lmEnd)), ensureHist()]);
+    var data=_mr[0], lmData=_mr[1];
 
     var days=(data.cur&&data.cur.days)||[], tot=(data.cur&&data.cur.total)||{net:0,orders:0,active_days:0};
     var lmDays=(lmData.cur&&lmData.cur.days)||[];
@@ -472,5 +476,5 @@
 
   window.addEventListener("resize", function(){ wireCharts(); });
   load();
-  setInterval(function(){ if(mode==="day" && anchor && TODAY && iso(clampToday(anchor))===TODAY && document.getElementById("pane-sales").classList.contains("on")) load(); }, 60000);
+  setInterval(function(){ if(!document.hidden && mode==="day" && anchor && TODAY && iso(clampToday(anchor))===TODAY && document.getElementById("pane-sales").classList.contains("on")) load(); }, 60000);
 })();

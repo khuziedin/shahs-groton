@@ -29,14 +29,19 @@
   }
 
   async function load(){
-    var r, sres=null;
-    try{ r=await fetch('/api/admin/dashboard',{credentials:'same-origin'}); }
+    // Fire all three requests at once so the phone waits for ONE round-trip, not
+    // three in series (this was the main cause of the slow load over the funnel).
+    var dP=fetch('/api/admin/dashboard',{credentials:'same-origin'});
+    var sP=fetch('/api/sales/live',{credentials:'same-origin'}).catch(function(){return null;});
+    var wP=fetch('/api/admin/watcher',{credentials:'same-origin'}).catch(function(){return null;});
+    var r;
+    try{ r=await dP; }
     catch(e){ root.innerHTML='<div class="loading">Network error. <a style="color:#b06d10" href="/owner">Retry</a></div>'; return; }
     if(r.status===401){ location.href='/owner/login'; return; }
     if(!r.ok){ root.innerHTML='<div class="loading">Couldn\'t load ('+r.status+').</div>'; return; }
-    try{ sres=await fetch('/api/sales/live',{credentials:'same-origin'}); }catch(e){}
+    var sres=await sP;
     var sales=(sres&&sres.ok)? await sres.json().catch(function(){return null;}) : null;
-    var wres=null; try{ wres=await fetch('/api/admin/watcher',{credentials:'same-origin'}); }catch(e){}
+    var wres=await wP;
     var watcher=(wres&&wres.ok)? await wres.json().catch(function(){return null;}) : null;
     render(await r.json(), sales, watcher);
   }
@@ -203,5 +208,6 @@
   document.getElementById('refresh').addEventListener('click',function(){root.innerHTML='<div class="loading">Loading…</div>';load();});
   document.getElementById('logout').addEventListener('click',function(){location.href='/owner/logout';});
   load();
-  setInterval(load,30000);
+  setInterval(function(){ if(!document.hidden) load(); },30000);  // don't poll while backgrounded
+  document.addEventListener('visibilitychange',function(){ if(!document.hidden) load(); });  // refresh on return
 })();

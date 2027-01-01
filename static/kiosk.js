@@ -10,9 +10,32 @@
 
   const S={state:null,pin:"",mode:"pad",emp:null,photoOn:false};
 
-  async function api(path,opts){const r=await fetch(path,opts);return r.json();}
+  // Kiosk device key: a localStorage backup of the trusted-clock credential, sent as a
+  // header so clocking keeps working even if the browser evicts the httponly cookie.
+  var KKEY="shahs_kiosk_key";
+  function kkget(){ try{ return localStorage.getItem(KKEY)||""; }catch(e){ return ""; } }
+  function kkset(v){ try{ if(v) localStorage.setItem(KKEY,v); }catch(e){} }
+  function kheaders(h){ h=h||{}; var k=kkget(); if(k) h["X-Kiosk-Key"]=k; return h; }
+  async function tryHealKey(){
+    // If the device still has a valid cookie (or key header), refill the localStorage
+    // backup from the server. Silent no-op on the open LAN or an un-set-up device.
+    try{
+      var r=await fetch("/api/kiosk/key",{credentials:"same-origin",headers:kheaders({})});
+      if(r.ok){ var j=await r.json(); if(j&&j.key){ kkset(j.key); return true; } }
+    }catch(e){}
+    return false;
+  }
+
+  async function api(path,opts){
+    opts=opts||{}; opts.credentials="same-origin"; opts.headers=kheaders(opts.headers);
+    const r=await fetch(path,opts);
+    let j={}; try{ j=await r.json(); }catch(e){ j={}; }
+    j.__status=r.status; j.__ok=r.ok;
+    return j;
+  }
 
   async function load(){
+    tryHealKey();   // fire-and-forget: keep the localStorage key backup topped up
     try{ S.state=await api("/api/state"); S.photoOn=!!S.state.photo_on_punch;
       $("#storeName").textContent=(S.state.store||"Shah's Halal").split("—")[0].trim();
       if(S.mode==="pad")renderPad(); renderRoster();
@@ -50,12 +73,22 @@
     let photo=null;
     if(S.photoOn)photo=grab();
     const pin=S.pin;
+    const body=JSON.stringify({pin,photo});
+    const hdr={"Content-Type":"application/json"};
     let res;
     try{
-      res=await api("/api/punch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin,photo})});
+      res=await api("/api/punch",{method:"POST",headers:hdr,body:body});
     }catch(e){
       // Can't reach the brain — record it on this device and sync when it's back.
       queuePunch(pin); S.pin=""; showQueued(); return;
+    }
+    if(res.__status===401){
+      // Trusted-clock credential lost. Try to refill it from the server, then retry once.
+      if(await tryHealKey()){
+        try{ res=await api("/api/punch",{method:"POST",headers:hdr,body:body}); }
+        catch(e){ queuePunch(pin); S.pin=""; showQueued(); return; }
+      }
+      if(res.__status===401){ S.pin=""; showNeedsSetup(); return; }
     }
     if(!res.ok){
       const d=$("#pindisp"); if(d){d.classList.add("err");setTimeout(()=>d.classList.remove("err"),400);}
@@ -82,8 +115,10 @@
     var a=qget(); if(!a.length){ updatePending(); return; }
     _flushing=true;
     try{
-      var r=await fetch("/api/punch/sync",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({events:a})});
+      var opts=function(){ return {method:"POST",credentials:"same-origin",
+        headers:kheaders({"Content-Type":"application/json"}), body:JSON.stringify({events:a})}; };
+      var r=await fetch("/api/punch/sync",opts());
+      if(r.status===401){ await tryHealKey(); r=await fetch("/api/punch/sync",opts()); }
       if(r.ok){
         var j=await r.json(); var done={};
         (j.results||[]).forEach(function(x){ if(x.cid) done[x.cid]=true; });
@@ -95,6 +130,17 @@
   function updatePending(){
     var n=qget().length; var b=$("#pendingBadge");
     if(b){ if(n){ b.style.display=""; b.textContent=n+" punch"+(n>1?"es":"")+" waiting to sync"; } else b.style.display="none"; }
+  }
+
+  function showNeedsSetup(){
+    // Honest failure: the clock lost its trusted-device credential. Do NOT pretend the
+    // punch was saved — tell staff to get the manager so punches aren't silently lost.
+    S.mode="done"; const c=$("#padCard"); c.innerHTML="";
+    const d=el("div","done out");
+    d.innerHTML='<div class="ring"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 8v5M12 16h.01"/><circle cx="12" cy="12" r="9"/></svg></div>'
+      +'<h2>Tablet needs re-activation</h2><p>This clock was signed out. Ask the manager to re-open it from the owner login → Kiosk setup. <b>Your punch was not saved.</b></p>';
+    c.appendChild(d);
+    clearTimeout(S._t); S._t=setTimeout(()=>{S.mode="pad";renderPad();},6000);
   }
 
   function showDone(name,wasIn){
