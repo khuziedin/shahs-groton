@@ -86,6 +86,10 @@ def main():
         check("kiosk/key needs credential", requests.get(BASE+"/api/kiosk/key",headers=FUN,timeout=10).status_code==401)
         check("kiosk/key with cookie returns key", requests.get(BASE+"/api/kiosk/key",headers=FUN,cookies={"tc_kiosk":KEY},timeout=10).json().get("key")==KEY)
 
+        print("\n[ Reconnect watchdog probe ]")
+        check("/api/ping open without auth (funnel)", requests.get(BASE+"/api/ping",headers=FUN,timeout=10).status_code==200)
+        check("/api/ping open without auth (LAN)", requests.get(BASE+"/api/ping",headers=LAN,timeout=10).json().get("ok")==True)
+
         print("\n[ Security separation ]")
         check("kiosk can't reach /admin", requests.get(BASE+"/admin",headers=FUN,cookies={"tc_kiosk":KEY},timeout=10,allow_redirects=False).status_code in (301,302,401,403))
         check("kiosk can't reach owner API", requests.get(BASE+"/api/employee/1",headers=FUN,cookies={"tc_kiosk":KEY},timeout=10).status_code==401)

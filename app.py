@@ -716,7 +716,7 @@ def _public_gate():
     if valid_owner_cookie(con):
         return
     p = request.path
-    if (p == "/owner/login" or p == "/sw.js" or p.startswith("/static/") or p.startswith("/t/o/")
+    if (p == "/owner/login" or p == "/sw.js" or p == "/api/ping" or p.startswith("/static/") or p.startswith("/t/o/")
             or p in ("/favicon.ico", "/api/sales/ingest", "/api/sales/backfill", "/api/items/ingest", "/api/sales/hourly/ingest", "/api/widget/summary", "/api/widget/say", "/api/report/render", "/api/report/schedule", "/api/admin/db", "/api/watcher/status", "/api/watcher/commands", "/api/watcher/gusto")):
         # These carry their own token password (checked in the route), so the
         # live-sales watcher can post over the public URL without a cookie.
@@ -756,6 +756,11 @@ def kiosk_page():
 @app.route("/kiosk")
 def kiosk_page2():
     return _kiosk_response()
+
+@app.route("/api/ping")
+def api_ping():
+    """Tiny always-open reachability probe for the front-end reconnect watchdog."""
+    return jsonify({"ok": True, "t": int(time.time())})
 
 @app.route("/api/whoami")
 def api_whoami():

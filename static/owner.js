@@ -36,7 +36,7 @@
     var wP=fetch('/api/admin/watcher',{credentials:'same-origin'}).catch(function(){return null;});
     var r;
     try{ r=await dP; }
-    catch(e){ root.innerHTML='<div class="loading">Network error. <a style="color:#b06d10" href="/owner">Retry</a></div>'; return; }
+    catch(e){ root.innerHTML='<div class="loading">Reconnecting…</div>'; return; }  // watchdog auto-reloads when the server is back
     if(r.status===401){ location.href='/owner/login'; return; }
     if(!r.ok){ root.innerHTML='<div class="loading">Couldn\'t load ('+r.status+').</div>'; return; }
     var sres=await sP;

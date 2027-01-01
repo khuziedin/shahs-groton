@@ -1,3 +1,41 @@
+/* Reconnect watchdog: if the server becomes unreachable (funnel/server blip, sleep,
+   network drop), show a thin "Reconnecting…" bar and keep probing. The moment the
+   server answers again, reload so the page is fresh — the owner never taps a button.
+   Scoped to owner pages (nav.js isn't loaded on the kiosk, which self-heals via its
+   own offline punch queue). */
+(function () {
+  var bar=null, polling=false;
+  function showBar(){
+    if(bar) return;
+    bar=document.createElement('div');
+    bar.textContent='Reconnecting…';
+    bar.style.cssText='position:fixed;left:0;right:0;top:0;z-index:99999;'
+      +'background:#8a5a12;color:#fff;font:600 13px -apple-system,system-ui,sans-serif;'
+      +'text-align:center;padding:6px 8px;padding-top:calc(6px + env(safe-area-inset-top,0px));'
+      +'box-shadow:0 1px 6px rgba(0,0,0,.3)';
+    (document.body||document.documentElement).appendChild(bar);
+  }
+  function hide(){ if(bar){ bar.remove(); bar=null; } }
+  async function probe(){
+    try{
+      // ANY response (even 401) means the server is back — reload and let the page
+      // re-route (to login if the session truly expired).
+      await fetch('/api/ping',{cache:'no-store'});
+      hide(); polling=false; location.reload(); return;
+    }catch(e){ /* still unreachable */ }
+    setTimeout(probe, 3000);
+  }
+  function down(){ showBar(); if(!polling){ polling=true; setTimeout(probe, 1200); } }
+  // Auto-detect a dropped connection on ANY fetch, with no per-page changes.
+  var _fetch=window.fetch;
+  window.fetch=function(){
+    return _fetch.apply(this, arguments).then(function(r){ return r; },
+      function(err){ down(); throw err; });   // network failure -> start recovery, then re-throw
+  };
+  window.addEventListener('online', function(){ if(polling) probe(); });
+  window.Recover={ down: down };
+})();
+
 (function () {
   function svg(p){return '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" width="23" height="23">'+p+'</svg>';}
   var ICON = {
