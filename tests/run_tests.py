@@ -102,6 +102,12 @@ def main():
         for p in ["/owner","/admin","/api/whoami","/api/state"]:
             check(f"owner GET {p}", requests.get(BASE+p,headers=FUN,cookies=OWN,timeout=10).status_code==200)
 
+        print("\n[ Push test returns a plain-English verdict ]")
+        r=requests.post(BASE+"/api/push/test",headers=FUN,cookies=OWN,timeout=15)
+        j=r.json() if r.status_code==200 else {}
+        check("push/test ok + has verdict", r.status_code==200 and bool(j.get("verdict")), f"{r.status_code} {str(j)[:80]}")
+        check("push/test with no devices gives guidance", j.get("devices",0)==0 and "Enable" in (j.get("verdict") or ""), j.get("verdict","")[:60])
+
         print("\n[ Report generation (email path) ]")
         for kind in ["daily_sales","daily_hours","weekly_sales","weekly_hours","pay_stubs"]:
             r=requests.get(BASE+"/api/report/render",headers=FUN,params={"key":token,"kind":kind},timeout=30)

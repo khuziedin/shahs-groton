@@ -1305,9 +1305,32 @@ def api_push_test():
     sent = send_push(con, "Test notification",
                      "Push is working — you'll get these the moment someone clocks in or out.",
                      errbuf=errs)
+    err = (errs[0] if errs else "")
+    el = err.lower()
+    # Translate whatever happened into one plain-English line the owner (and I) can act on.
+    if devices == 0:
+        verdict = "No phone is registered yet. Open the owner app on your phone (added to the Home Screen) and tap Enable."
+    elif not _have_crypto():
+        verdict = "The laptop is missing the encryption library. On the laptop run: python -m pip install cryptography, then restart the server."
+    elif with_keys == 0:
+        verdict = "Your phone registered without encryption keys (a Safari quirk). On the phone: Turn off on this phone, then delete and re-add the app to the Home Screen, then Enable."
+    elif sent > 0:
+        verdict = "Sent to your phone. If you don't see it: you must be in the installed Home-Screen app (not Safari), and Focus/Do-Not-Disturb/silent (the bell-with-slash) must be OFF. Lock the phone for a few seconds after tapping Test."
+    elif "403" in err or "forbidden" in el or "badjwt" in el or "vapid" in el:
+        verdict = "Apple rejected the sign-in identity (VAPID). Set a real email under Console -> Settings -> Reports email, then try again."
+    elif "410" in err or "404" in err or "gone" in el or "notfound" in el:
+        verdict = "Your phone's subscription expired. On the phone: Turn off on this phone, then Enable again."
+    elif any(w in el for w in ("getaddrinfo","name or service","timed out","timeout","urlopen","connection","refused","ssl","network","unreachable")):
+        verdict = "The laptop couldn't reach Apple's push server. Check the laptop's internet, then try again."
+    elif "encrypt failed" in el:
+        verdict = "Couldn't build the encrypted payload. On the laptop run: python -m pip install --upgrade cryptography, then restart the server."
+    elif err:
+        verdict = "Push service rejected it: " + err
+    else:
+        verdict = "No devices received it and no error was reported — tap Enable on the phone, then test again."
     return jsonify({"ok": True, "sent": sent, "devices": devices,
                     "with_keys": with_keys, "encrypted": _have_crypto() and with_keys > 0,
-                    "error": (errs[0] if errs else "")})
+                    "error": err, "verdict": verdict})
 
 SALES_SOURCES = {"pos": "POS", "doordash": "DoorDash", "ubereats": "Uber Eats", "grubhub": "Grubhub"}
 

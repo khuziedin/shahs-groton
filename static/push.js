@@ -64,14 +64,12 @@
         fetch('/api/push/test', { method: 'POST', credentials: 'same-origin' })
           .then(function (r) { return r.json(); })
           .then(function (d) {
-            b.textContent = (d.sent > 0) ? 'Sent ✓' : 'No devices';
+            b.textContent = (d.sent > 0) ? 'Sent ✓' : 'Check';
             if (diag) {
-              diag.textContent =
-                'Delivered to ' + (d.sent || 0) + '/' + (d.devices || 0) + ' device(s) · ' +
-                'keys ' + ((d.with_keys > 0) ? '✓' : '✗') + ' · ' +
-                'encrypted ' + (d.encrypted ? '✓' : '✗') +
-                ((d.sent > 0) ? ' — now lock the phone and wait a few seconds.'
-                              : (d.error ? ('  ·  reason: ' + d.error) : ''));
+              var line1 = 'Delivered to ' + (d.sent || 0) + '/' + (d.devices || 0) + ' device(s) · ' +
+                'keys ' + ((d.with_keys > 0) ? '✓' : '✗') + ' · encrypted ' + (d.encrypted ? '✓' : '✗');
+              diag.innerHTML = '<div>' + line1 + '</div>' +
+                (d.verdict ? '<div style="margin-top:6px;color:#d9b36a">' + d.verdict.replace(/</g,'&lt;') + '</div>' : '');
             }
           })
           .catch(function () { b.textContent = 'Error'; if (diag) diag.textContent = 'Could not reach the server.'; })
